@@ -1,10 +1,16 @@
 
+from datetime import datetime, timezone
+
 import pytest
+from dandi.dandiapi import VersionStatus
 from jsonschema import ValidationError
 from linkml.validator.report import Severity, ValidationResult
 
 from dandisets_linkml_status_tools.models import JsonschemaValidationErrorType
-from dandisets_linkml_status_tools.tools import get_linkml_err_counts
+from dandisets_linkml_status_tools.tools import (
+    compile_dandiset_linkml_translation_report,
+    get_linkml_err_counts,
+)
 
 
 @pytest.mark.parametrize(
@@ -79,3 +85,35 @@ def test_get_linkml_err_counts(
 
     counts = get_linkml_err_counts(errs)
     assert counts == expected_counts
+
+
+@pytest.mark.ai_generated
+@pytest.mark.parametrize("is_dandiset_published", [False, True])
+def test_compile_dandiset_linkml_translation_report(
+    mocker, *, is_dandiset_published: bool
+):
+    """
+    Verify that a report can be compiled, for a draft as well as for a published
+    version, i.e., that both the Pydantic model and the corresponding class in the
+    LinkML schema translated from the installed `dandischema` can be validated against
+    """
+    version_id = "0.260101.0000" if is_dandiset_published else "draft"
+    dandiset = mocker.Mock(identifier="000001", version_id=version_id)
+    dandiset.get_raw_metadata.return_value = {
+        "@context": "https://example.com/context.json",
+        "id": f"DANDI:000001/{version_id}",
+        "name": "A dandiset with (mostly) missing metadata",
+    }
+    dandiset.get_version.return_value = mocker.Mock(
+        status=VersionStatus.VALID, modified=datetime.now(tz=timezone.utc)
+    )
+
+    report = compile_dandiset_linkml_translation_report(
+        dandiset, is_dandiset_published=is_dandiset_published
+    )
+
+    assert report.dandiset_version == version_id
+    assert "@context" not in report.dandiset_metadata
+    # Required fields are missing, and both validations are to tell so
+    assert report.pydantic_validation_errs
+    assert report.linkml_validation_errs

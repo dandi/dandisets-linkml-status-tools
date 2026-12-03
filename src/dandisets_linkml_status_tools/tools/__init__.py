@@ -17,6 +17,7 @@ from linkml.validator import Validator
 from linkml.validator.plugins import JsonschemaValidationPlugin, ValidationPlugin
 from linkml.validator.report import ValidationResult
 from linkml_runtime.dumpers import yaml_dumper
+from linkml_runtime.loaders import yaml_loader
 from linkml_runtime.linkml_model import SchemaDefinition
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic2linkml.gen_linkml import translate_defs
@@ -165,7 +166,17 @@ class DandiModelLinkmlValidator:
         :return: The LinkML schema
         """
         if cls._dandi_linkml_schema is None:
-            cls._dandi_linkml_schema = translate_defs(DANDI_MODULE_NAMES)
+            # Round-trip the translated schema through YAML to normalize it.
+            # The schema object built by pydantic2linkml carries some values as
+            # plain Python objects (e.g., slot ranges as `str` instead of
+            # `ElementName`), which LinkML generators (as of linkml 1.11) do not
+            # handle. Loading the schema from its YAML serialization gives
+            # a schema object as LinkML itself would construct, identical
+            # to what a consumer of the dumped YAML file gets.
+            cls._dandi_linkml_schema = yaml_loader.loads(
+                yaml_dumper.dumps(translate_defs(DANDI_MODULE_NAMES)),
+                target_class=SchemaDefinition,
+            )
 
         return cls._dandi_linkml_schema
 
@@ -222,12 +233,15 @@ def compile_dandiset_linkml_translation_report(
         context manager associated with the given dandiset.
     """
     # Determine validation targets
-    if is_dandiset_published:
-        pydantic_validation_target = PublishedDandiset  # Specified as a Pydantic model
-        linkml_validation_target = "PublishedDandiset"  # Specified as a LinkML class
-    else:
-        pydantic_validation_target = Dandiset  # Specified as a Pydantic model
-        linkml_validation_target = "Dandiset"  # Specified as a LinkML class
+    # Note: Since the consolidation of the models in `dandischema`,
+    #   `PublishedDandiset` is just an alias of `Dandiset` (with publish-time rules
+    #   gated on `datePublished`), and the translated LinkML schema has no
+    #   `PublishedDandiset` class. The name of the LinkML class is thus taken from
+    #   the Pydantic model, which works with any version of `dandischema`.
+    pydantic_validation_target = (
+        PublishedDandiset if is_dandiset_published else Dandiset
+    )
+    linkml_validation_target = pydantic_validation_target.__name__
 
     dandi_model_linkml_validator = DandiModelLinkmlValidator()
 
