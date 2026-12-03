@@ -10,6 +10,7 @@ from dandisets_linkml_status_tools.models import JsonschemaValidationErrorType
 from dandisets_linkml_status_tools.tools import (
     compile_dandiset_linkml_translation_report,
     get_linkml_err_counts,
+    output_reports,
 )
 
 
@@ -117,3 +118,36 @@ def test_compile_dandiset_linkml_translation_report(
     # Required fields are missing, and both validations are to tell so
     assert report.pydantic_validation_errs
     assert report.linkml_validation_errs
+
+
+@pytest.mark.ai_generated
+def test_output_reports_schema_rep_failure(mocker, tmp_path):
+    """
+    Verify that a failure of LinkML to generate a representation of the schema is
+    reported in the summary instead of costing the reports altogether
+    """
+
+    def gen_rep(fmt: str) -> str:
+        if fmt == "shacl":
+            msg = "`a` and\n`b` are mutually exclusive"
+            raise ValueError(msg)
+        return f"{fmt} representation"
+
+    mocker.patch(
+        "dandisets_linkml_status_tools.tools.gen_dandi_linkml_schema_rep", gen_rep
+    )
+    output_path = tmp_path / "reports"
+
+    output_reports([], output_path)
+
+    assert (output_path / "dandi-linkml-schema.yml").is_file()
+    owl = output_path / "dandi-linkml-schema.owl.ttl"
+    assert owl.read_text() == "owl representation"
+    assert not (output_path / "dandi-linkml-schema.shacl.ttl").exists()
+
+    summary = (output_path / "summary.md").read_text().splitlines()
+    assert "- [DANDI LinkML schema as OWL](./dandi-linkml-schema.owl.ttl)" in summary
+    assert (
+        "- DANDI LinkML schema as SHACL: **failed to generate**: "
+        "`ValueError: 'a' and 'b' are mutually exclusive`"
+    ) in summary
