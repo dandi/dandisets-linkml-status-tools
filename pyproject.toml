@@ -65,6 +65,11 @@ extra-dependencies = [
 [tool.hatch.envs.types.scripts]
 check = "mypy --install-types --non-interactive {args:src/dandisets_linkml_status_tools tests}"
 
+[tool.pytest.ini_options]
+markers = [
+  "ai_generated: tests written with AI assistance",
+]
+
 [tool.coverage.run]
 source_pkgs = ["dandisets_linkml_status_tools", "tests"]
 branch = true

@@ -18,6 +18,7 @@ from linkml.validator.plugins import JsonschemaValidationPlugin, ValidationPlugi
 from linkml.validator.report import ValidationResult
 from linkml_runtime.dumpers import yaml_dumper
 from linkml_runtime.linkml_model import SchemaDefinition
+from linkml_runtime.loaders import yaml_loader
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic2linkml.gen_linkml import translate_defs
 from yaml import dump as yaml_dump
@@ -165,7 +166,17 @@ class DandiModelLinkmlValidator:
         :return: The LinkML schema
         """
         if cls._dandi_linkml_schema is None:
-            cls._dandi_linkml_schema = translate_defs(DANDI_MODULE_NAMES)
+            # Round-trip the translated schema through YAML to normalize it.
+            # The schema object built by pydantic2linkml carries some values as
+            # plain Python objects (e.g., slot ranges as `str` instead of
+            # `ElementName`), which LinkML generators (as of linkml 1.11) do not
+            # handle. Loading the schema from its YAML serialization gives
+            # a schema object as LinkML itself would construct, identical
+            # to what a consumer of the dumped YAML file gets.
+            cls._dandi_linkml_schema = yaml_loader.loads(
+                yaml_dumper.dumps(translate_defs(DANDI_MODULE_NAMES)),
+                target_class=SchemaDefinition,
+            )
 
         return cls._dandi_linkml_schema
 
@@ -222,12 +233,15 @@ def compile_dandiset_linkml_translation_report(
         context manager associated with the given dandiset.
     """
     # Determine validation targets
-    if is_dandiset_published:
-        pydantic_validation_target = PublishedDandiset  # Specified as a Pydantic model
-        linkml_validation_target = "PublishedDandiset"  # Specified as a LinkML class
-    else:
-        pydantic_validation_target = Dandiset  # Specified as a Pydantic model
-        linkml_validation_target = "Dandiset"  # Specified as a LinkML class
+    # Note: Since the consolidation of the models in `dandischema`,
+    #   `PublishedDandiset` is just an alias of `Dandiset` (with publish-time rules
+    #   gated on `datePublished`), and the translated LinkML schema has no
+    #   `PublishedDandiset` class. The name of the LinkML class is thus taken from
+    #   the Pydantic model, which works with any version of `dandischema`.
+    pydantic_validation_target = (
+        PublishedDandiset if is_dandiset_published else Dandiset
+    )
+    linkml_validation_target = pydantic_validation_target.__name__
 
     dandi_model_linkml_validator = DandiModelLinkmlValidator()
 
@@ -386,20 +400,62 @@ def output_dandi_linkml_schema(output_path: Path) -> None:
 
 def output_dandi_linkml_schema_rep(
     output_path: Path, fmt: Literal["owl", "shacl"]
-) -> None:
+) -> str | None:
     """
     Output the DANDI LinkML schema representation, in a specified format, to a file
 
     :param output_path: The path specifying the location of the file
     :param fmt: The format of the representation to be output.
         Must be either `"owl"` or `"shacl"`.
+    :return: `None` if the representation has been output. Otherwise, i.e., if
+        LinkML failed to generate the representation from the schema,
+        a description of the failure. In that case, no file is written.
+
+    Note: A failure to generate a representation is a finding about the translated
+        schema, and it is for the caller to report it, as the validation reports,
+        which don't depend on the representation, are.
     """
-    output_path.write_text(gen_dandi_linkml_schema_rep(fmt))
+    try:
+        rep = gen_dandi_linkml_schema_rep(fmt)
+    except Exception as e:
+        logger.exception(
+            "Failed to generate the DANDI LinkML schema representation in %s format",
+            fmt,
+        )
+        return f"{type(e).__name__}: {e}"
+
+    output_path.write_text(rep)
     logger.info(
         "Output the DANDI LinkML schema representation in %s format to %s",
         fmt,
         output_path,
     )
+    return None
+
+
+# The max length of the description of a failure given in the summary
+MAX_FAILURE_LEN = 300
+
+
+def gen_schema_rep_ref(label: str, fname: str, failure: str | None) -> str:
+    """
+    Generate the line of the summary referencing a representation of the DANDI
+    LinkML schema
+
+    :param label: The label of the representation, e.g., `"OWL"`
+    :param fname: The name of the file of the representation
+    :param failure: The description of the failure to generate the representation
+        or `None` if the representation has been generated
+    :return: The line, ending in a newline
+    """
+    if failure is None:
+        return f"- [DANDI LinkML schema as {label}](./{fname})\n"
+
+    # Keep it in one line, of a bounded length, and from ending the code span
+    failure = " ".join(failure.split()).replace("`", "'")
+    if len(failure) > MAX_FAILURE_LEN:
+        failure = failure[:MAX_FAILURE_LEN] + "..."
+    return f"- DANDI LinkML schema as {label}: **failed to generate**: `{failure}`\n"
 
 
 def output_reports(
@@ -442,21 +498,26 @@ def output_reports(
 
     output_dandi_linkml_schema(output_path / dandi_linkml_schema_fname)
     # Output the DANDI LinkML schema representations in different formats
-    output_dandi_linkml_schema_rep(
-        output_path / dandi_linkml_schema_owl_rep_fname, "owl"
-    )
-    output_dandi_linkml_schema_rep(
-        output_path / dandi_linkml_schema_shacl_rep_fname, "shacl"
-    )
+    schema_reps: list[tuple[str, str, Literal["owl", "shacl"]]] = [
+        ("OWL", dandi_linkml_schema_owl_rep_fname, "owl"),
+        ("SHACL", dandi_linkml_schema_shacl_rep_fname, "shacl"),
+    ]
+    schema_rep_refs = [
+        gen_schema_rep_ref(
+            label,
+            fname,
+            output_dandi_linkml_schema_rep(output_path / fname, fmt),
+        )
+        for label, fname, fmt in schema_reps
+    ]
 
     with (output_path / summary_file_name).open("w") as summary_f:
         # === Provide a reference to the DANDI LinkML schema in the summary ===
         summary_f.write(
             f"- [DANDI LinkML schema](./{dandi_linkml_schema_fname}) "
             f"(LinkML schema used in the LinkML validations)\n"
-            f"- [DANDI LinkML schema as OWL](./{dandi_linkml_schema_owl_rep_fname})\n"
-            f"- [DANDI LinkML schema as SHACL](./{dandi_linkml_schema_shacl_rep_fname})\n"
         )
+        summary_f.writelines(schema_rep_refs)
 
         # Write line break before the start of the summary table
         summary_f.write("\n")
