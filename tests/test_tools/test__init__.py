@@ -9,6 +9,7 @@ from linkml.validator.report import Severity, ValidationResult
 from dandisets_linkml_status_tools.models import JsonschemaValidationErrorType
 from dandisets_linkml_status_tools.tools import (
     compile_dandiset_linkml_translation_report,
+    gen_schema_rep_ref,
     get_linkml_err_counts,
     output_reports,
 )
@@ -151,3 +152,13 @@ def test_output_reports_schema_rep_failure(mocker, tmp_path):
         "- DANDI LinkML schema as SHACL: **failed to generate**: "
         "`ValueError: 'a' and 'b' are mutually exclusive`"
     ) in summary
+
+
+@pytest.mark.ai_generated
+def test_gen_schema_rep_ref_long_failure():
+    """
+    Verify that a long description of a failure is truncated
+    """
+    ref = gen_schema_rep_ref("SHACL", "schema.shacl.ttl", "x" * 1000)
+
+    assert ref.endswith(f": `{'x' * 300}...`\n")

@@ -433,6 +433,10 @@ def output_dandi_linkml_schema_rep(
     return None
 
 
+# The max length of the description of a failure given in the summary
+MAX_FAILURE_LEN = 300
+
+
 def gen_schema_rep_ref(label: str, fname: str, failure: str | None) -> str:
     """
     Generate the line of the summary referencing a representation of the DANDI
@@ -447,8 +451,10 @@ def gen_schema_rep_ref(label: str, fname: str, failure: str | None) -> str:
     if failure is None:
         return f"- [DANDI LinkML schema as {label}](./{fname})\n"
 
-    # Keep it in one line and from ending the code span
+    # Keep it in one line, of a bounded length, and from ending the code span
     failure = " ".join(failure.split()).replace("`", "'")
+    if len(failure) > MAX_FAILURE_LEN:
+        failure = failure[:MAX_FAILURE_LEN] + "..."
     return f"- DANDI LinkML schema as {label}: **failed to generate**: `{failure}`\n"
 
 

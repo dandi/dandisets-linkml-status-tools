@@ -47,6 +47,8 @@ Validation of every metadata record is done **twice** — once through Pydantic 
 ## Data conventions
 
 - Report output dir layout: `reports/<subdir>/...`. The `manifests` command writes under `reports/manifests/` (`dandiset_validation_reports.json`, `asset_validation_reports.json`); `linkml-translation` writes under `reports/linkml_translation/<dandi_instance>/`.
+- `summary.md` of `linkml-translation` links the OWL and SHACL representations of the translated schema. If LinkML fails to generate one, the run still succeeds: the summary says "failed to generate" with the error in place of the link, and that file is absent.
+- Mark tests written with AI assistance with `@pytest.mark.ai_generated` (registered in `pyproject.toml`).
 - `create_or_replace_dir` wipes the target directory before writing — assume report subdirectories are ephemeral.
 - The top-level `manifests-migrated-dandischema-0_11_0/` directory is fixture-like input data for the `manifests` command, not source code.
 - `dandi-linkml-schema.owl.ttl` and `dandi-linkml-schema.shacl.ttl` at the repo root are generated artifacts from the LinkML translation; they are gitignored-in-spirit (appear as untracked) and should not be hand-edited.
