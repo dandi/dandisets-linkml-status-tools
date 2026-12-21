@@ -28,8 +28,8 @@ _GROUPS = {"all": "All", "published": "Published", "draft": "Draft"}
 _OUTCOMES = {
     "both_accept": "Both accept",
     "both_reject": "Both reject",
-    "only_source_accepts": "Only source accepts",
-    "only_candidate_accepts": "Only candidate accepts",
+    "only_source_accepts": "Accepted only by Original Pydantic",
+    "only_candidate_accepts": "Accepted only by {validator}",
     "unavailable": "Unavailable",
 }
 _DECISIONS = {
@@ -39,10 +39,10 @@ _DECISIONS = {
     ("reject", "accept"): "only_candidate_accepts",
 }
 _UNAVAILABLE_COUNTS = {
-    "source_error": "Source errors",
-    "source_skip": "Source skips",
-    "candidate_error": "Candidate errors",
-    "candidate_skip": "Candidate skips",
+    "source_error": "Original Pydantic errors",
+    "source_skip": "Original Pydantic skips",
+    "candidate_error": "{validator} errors",
+    "candidate_skip": "{validator} skips",
 }
 
 
@@ -100,7 +100,7 @@ def _write_cases(
                 "Original schema",
                 "Modified",
                 "Archive validation",
-                "Source Pydantic",
+                "Original Pydantic",
                 *_CANDIDATES.values(),
                 "Diagnostics",
             ]
@@ -127,11 +127,11 @@ def _write_cases(
     return f"lists/{filename}"
 
 
-def _comparison_table(counts: dict[str, dict[str, int]]) -> str:
+def _comparison_table(counts: dict[str, dict[str, int]], validator: str) -> str:
     keys = ("total", *_OUTCOMES, *_UNAVAILABLE_COUNTS)
-    header = gen_header_and_alignment_rows(
-        ["Versions", "Total", *_OUTCOMES.values(), *_UNAVAILABLE_COUNTS.values()]
-    )
+    titles = (*_OUTCOMES.values(), *_UNAVAILABLE_COUNTS.values())
+    labels = [title.format(validator=validator) for title in titles]
+    header = gen_header_and_alignment_rows(["Versions", "Total", *labels])
     return header + "".join(
         gen_row((_GROUPS[group], *(values[key] for key in keys)))
         for group, values in counts.items()
@@ -176,23 +176,28 @@ def write_dashboard(
     lines = [
         "# Dandiset validation dashboard\n\n",
         "[Download the summary counts and provenance](summary.json).\n\n",
-        "Raw metadata excludes `@context`. Migration updates the schema version "
-        "without validating the input first. Normalization serializes migrated records "
-        "that source Pydantic accepted, using aliases and omitting nulls. "
-        "Direct JSON Schema uses the default validator without optional format checks.\n\n",
-        "Each comparison pairs a candidate validator with source Pydantic on the same "
-        "metadata. A comparison is unavailable if either validator reports an error "
-        "or skips validation. The error and skip columns count each validator "
-        "separately. Source errors include failures during migration or normalization. "
-        "See the [full list](#all-dandiset-versions) for unavailable cases.\n\n",
+        "Start with **migrated metadata** to compare validators under the current "
+        "DANDI schema. Check **raw metadata** to see how they handle the archived "
+        "fields without `@context`. **Normalized metadata** is the JSON the original "
+        "Pydantic model produces for migrated records it accepts. Records it rejects "
+        "are skipped at this stage.\n\n",
+        "- **Original Pydantic** shows what the original DANDI model accepts.\n"
+        "- **Direct JSON Schema** checks whether the JSON Schema generated from "
+        "LinkML accepts the same records, without optional format checks.\n"
+        "- **LinkML** shows how LinkML’s own validator handles those records.\n"
+        "- **Generated Pydantic** checks whether converting the LinkML schema "
+        "back to Pydantic changes which records pass.\n\n",
+        "An unavailable comparison means at least one check failed to run or was "
+        "skipped. Original Pydantic errors include migration and normalization "
+        "failures. See the [full list](#all-dandiset-versions) for details.\n\n",
     ]
     for stage, stage_label in _STAGES.items():
         lines.append(f"## {stage_label}\n\n")
         for candidate, label in _CANDIDATES.items():
             lines.extend(
                 (
-                    f"### {label} vs. source Pydantic\n\n",
-                    _comparison_table(counts[stage][candidate]),
+                    f"### {label} vs. Original Pydantic\n\n",
+                    _comparison_table(counts[stage][candidate], label),
                     "\n",
                 )
             )
@@ -203,17 +208,17 @@ def write_dashboard(
                 in ("only_source_accepts", "only_candidate_accepts")
             ]
             if disagreements:
-                # Keep the smaller set of source-valid regressions together.
                 disagreements.sort(key=lambda r: _statuses(r, stage, candidate)[0])
                 link = _write_cases(
                     output,
                     f"{stage}-{candidate}",
-                    f"{stage_label} · {label} disagreements with source Pydantic",
+                    f"{stage_label} · {label} disagreements with Original Pydantic",
                     disagreements,
                     stage,
                 )
                 lines.append(
-                    f"[Browse {len(disagreements)} disagreements]({link}), source-only acceptances first.\n\n"
+                    f"[Browse {len(disagreements)} disagreements]({link}). "
+                    "Records accepted only by the original Pydantic model appear first.\n\n"
                 )
 
     if cases:

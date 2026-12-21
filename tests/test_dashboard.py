@@ -67,7 +67,11 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
 
     summary = (output / "summary.md").read_text(encoding="utf-8")
     assert summary.index("## Migrated metadata") < summary.index("## Raw metadata")
-    assert summary.index("Direct JSON Schema") < summary.index("LinkML")
+    assert summary.index("### Direct JSON Schema") < summary.index("### LinkML")
+    assert "Accepted only by Original Pydantic" in summary
+    for validator in ("Direct JSON Schema", "LinkML", "Generated Pydantic"):
+        assert f"Accepted only by {validator}" in summary
+        assert f"{validator} errors | {validator} skips" in summary
     assert "abc123" in summary
     _check_report_links(output / "summary.md")
 
@@ -98,7 +102,8 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
     _check_report_links(disagreements)
     listing = disagreements.read_text(encoding="utf-8")
     assert (
-        "Source Pydantic | Direct JSON Schema | LinkML | Generated Pydantic" in listing
+        "Original Pydantic | Direct JSON Schema | LinkML | Generated Pydantic"
+        in listing
     )
     assert "../000020/draft/metadata.yaml" in listing
     assert "../000020/0.250401.1000/comparison.json" in listing
