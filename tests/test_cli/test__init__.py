@@ -1,17 +1,114 @@
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
 import pytest
+from dandischema.consts import DANDI_SCHEMA_VERSION
 from typer.testing import CliRunner
 
 from dandisets_linkml_status_tools.cli import app
+from dandisets_linkml_status_tools.translation import live_records, saved_records
 
 runner = CliRunner()
+pytestmark = pytest.mark.ai_generated
 
 
-@pytest.mark.skip(
-    reason="This test currently takes too long. It should be re-enabled "
-    "when there is an option in the app to limit the number of "
-    "dandisets to validate."
-)
-def test_smoke_cli(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app)
-    assert result.exit_code == 0
+def test_cli_replay_and_recovery(tmp_path):
+    converted = tmp_path / "converted"
+    (converted / "models_linkml").mkdir(parents=True)
+    (converted / "models.yaml").write_text(
+        f"""id: https://example.org/dandi
+name: dandi
+version: {DANDI_SCHEMA_VERSION}
+imports:
+  - linkml:types
+classes:
+  Dandiset:
+    attributes:
+      schemaVersion:
+        range: string
+      name:
+        range: string
+        required: true
+"""
+    )
+    (converted / "models_linkml/dandiset.json").write_text(
+        json.dumps(
+            {"version": DANDI_SCHEMA_VERSION, "type": "object", "required": ["name"]}
+        )
+    )
+    (converted / "models_linkml.py").write_text(
+        "from pydantic import BaseModel\n"
+        f"version = '{DANDI_SCHEMA_VERSION}'\n"
+        "class Dandiset(BaseModel):\n    name: str\n"
+    )
+    archive = tmp_path / "archive"
+    raw = archive / "000001/draft"
+    raw.mkdir(parents=True)
+    (raw / "metadata.yaml").write_text(f"schemaVersion: {DANDI_SCHEMA_VERSION}\n")
+    (raw / "metadata.json").write_text('{"name":"stale"}')
+    (archive / "summary.md").write_text(
+        "| [000001](./000001/) | [draft](./000001/draft/metadata.yaml) | 0 | 1 | "
+        "2026-01-02 | Valid | 0.8.0 |\n"
+    )
+    args = [
+        "-o",
+        str(tmp_path),
+        "-l",
+        "INFO",
+        "linkml-translation",
+        "--converted-dir",
+        str(converted),
+        "--replay",
+        str(archive),
+    ]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.exception
+    output = tmp_path / "linkml_translation/dandi"
+    (record,) = saved_records(output)
+    assert record["metadata"] == {"schemaVersion": DANDI_SCHEMA_VERSION}
+    assert record["status"] == "Valid"
+    assert record["modified"] == "2026-01-02"
+    report = output / "000001/draft/comparison.json"
+    original = report.read_bytes()
+    assert {
+        v["status"] for v in json.loads(original)["comparison"]["raw"].values()
+    } == {"reject"}
+    (raw / "metadata.yaml").unlink()
+    result = runner.invoke(app, args)
+    assert result.exit_code != 0
+    assert "No Dandiset versions found" in str(result.exception)
+    assert report.read_bytes() == original
+
+
+@pytest.mark.parametrize("all_versions", [False, True])
+def test_live_records(mocker, all_versions):
+    def release(identifier):
+        return SimpleNamespace(
+            identifier=identifier,
+            modified=datetime.now(timezone.utc),
+            status=SimpleNamespace(value="Valid"),
+        )
+
+    dataset = mocker.Mock(
+        identifier="000001",
+        draft_version=release("draft"),
+        most_recent_published_version=release("0.2"),
+    )
+    dataset.get_versions.return_value = [
+        release("draft"),
+        release("0.2"),
+        release("0.1"),
+    ]
+    dataset.for_version.side_effect = lambda v: mocker.Mock(
+        get_raw_metadata=lambda: {"@context": "url", "version": v.identifier}
+    )
+    client = mocker.patch(
+        "dandisets_linkml_status_tools.translation.DandiAPIClient.for_dandi_instance"
+    )
+    client.return_value.__enter__.return_value.get_dandisets.return_value = [dataset]
+    records = list(live_records("dandi", True, all_versions))
+    assert [r["version"] for r in records] == (
+        ["0.2", "0.1", "draft"] if all_versions else ["0.2", "draft"]
+    )
+    assert all(r["metadata"] == {"version": r["version"]} for r in records)
