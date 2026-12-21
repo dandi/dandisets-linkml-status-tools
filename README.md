@@ -7,26 +7,25 @@
 ## Compare Dandiset validators
 
 The `linkml-translation` command compares the original DANDI Pydantic model with direct JSON Schema, the LinkML validator and the generated Pydantic model.
-It reads the three generated artifacts from one commit of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
+It reads the three generated artifacts from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
 It also generates OWL and SHACL from that LinkML schema.
 A failed OWL or SHACL export appears in the report and leaves the validation results available.
 
 ### Run against the archive
 
-Use a clean Python 3.12 environment with Git and the GitHub CLI.
-Run from the tools checkout.
-**Only run trusted conversions.** The command executes `models_linkml.py` from the selected revision or local directory.
+Run from the tools checkout in a clean Python 3.12 environment with Git.
+Use a trusted checkout because the comparison executes `dandischema/models_linkml.py`.
 
 ```bash
-conversion=$(gh api repos/dandi/dandi-schema/commits/linkml-auto-converted --jq .sha)
-source=$(gh api "repos/dandi/dandi-schema/commits/$conversion" --jq '.parents[1].sha')
-python -m pip install . "dandischema @ git+https://github.com/dandi/dandi-schema.git@$source"
-dandisets-report-tools -l INFO linkml-translation --include-unpublished --converted-commit "$conversion"
+git clone --single-branch --branch linkml-auto-converted https://github.com/dandi/dandi-schema.git ../converted
+source=$(git -C ../converted rev-parse HEAD^2)
+python -m pip install . "dandischema @ git+file://$(realpath ../converted)@$source"
+dandisets-report-tools linkml-translation --converted-dir ../converted --include-unpublished
 ```
 
-The conversion workflow records the source commit as its second parent.
-The original models must be installed and their schema version must match the generated files.
-Without a conversion option the command resolves the current generated branch once per run.
+The conversion commit’s second parent supplies the original Pydantic models.
+The conversion process patches `models_orig.py`, so using it as the baseline could hide differences.
+After updating the checkout, repeat the source and install commands.
 
 By default the command selects published Dandisets and checks each draft and latest release.
 Add `--include-unpublished` for Dandisets with only a draft.
@@ -36,13 +35,12 @@ Use `-o` before the command to choose a different output root.
 
 ### Replay saved metadata locally
 
-With the matching original models installed, point `--converted-dir` at a trusted directory containing `models.yaml`, `models_linkml/dandiset.json` and `models_linkml.py`.
-This example needs no archive or GitHub requests.
+After the setup above, replay the saved versions without contacting GitHub or the archive.
 
 ```bash
 dandisets-report-tools -o replay linkml-translation \
   --replay ../dandisets-linkml-status/reports/linkml_translation/dandi \
-  --converted-dir ../converted/dandischema
+  --converted-dir ../converted
 ```
 
 Replay includes every saved `<id>/<version>/metadata.yaml`.
@@ -64,7 +62,7 @@ The LinkML validator uses its own JSON Schema plugin defaults.
 A disagreement shows where to investigate.
 It does not establish which validator is correct.
 
-The report includes `summary.json` with counts, package versions and artifact hashes.
+The report includes `summary.json` with counts, package versions and Git revisions when available.
 Each version retains `metadata.json` and `metadata.yaml`.
 A single `comparison.json` replaces the separate Pydantic and LinkML error files.
 It records acceptance, rejection, execution errors and skipped checks for every stage.

@@ -94,7 +94,7 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
     assert counts["migrated"]["generated"]["all"]["candidate_error"] == 5
     assert counts["normalized"]["linkml"]["all"]["only_candidate_accepts"] == 5
 
-    disagreements = output / "lists/migrated-direct-1.md"
+    disagreements = output / "lists/migrated-direct.md"
     _check_report_links(disagreements)
     listing = disagreements.read_text(encoding="utf-8")
     assert (
@@ -112,12 +112,9 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
     )
 
 
-def test_dashboard_paginates_case_lists(output: Path) -> None:
-    write_dashboard(output, (_record(f"{i:06}", "draft") for i in range(105)), {})
-
-    summary = (output / "summary.md").read_text(encoding="utf-8")
-    assert "[101–105](lists/migrated-direct-2.md)" in summary
-    assert "[101–105](lists/cases-2.md)" in summary
-    assert (output / "lists/cases-1.md").read_text().count("(../") == 201
-    assert (output / "lists/cases-2.md").read_text().count("(../") == 11
-    _check_report_links(output / "lists/cases-2.md")
+def test_all_cases_include_agreements(output: Path) -> None:
+    write_dashboard(output, [_record("000001", "draft", "accept", "accept")], {})
+    listing = output / "lists/cases.md"
+    assert "../000001/draft/comparison.json" in listing.read_text()
+    _check_report_links(listing)
+    assert not (output / "lists/migrated-direct.md").exists()

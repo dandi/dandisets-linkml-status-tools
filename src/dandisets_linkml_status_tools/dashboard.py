@@ -44,7 +44,6 @@ _UNAVAILABLE_COUNTS = {
     "candidate_error": "Candidate errors",
     "candidate_skip": "Candidate skips",
 }
-_PAGE_SIZE = 100
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -83,53 +82,49 @@ def _count(records: Sequence[dict], stage: str, candidate: str) -> dict[str, int
     }
 
 
-def _write_case_pages(
+def _write_cases(
     output: Path,
     name: str,
     title: str,
     records: Sequence[dict],
     stage: str,
 ) -> str:
-    links = []
-    for start in range(0, len(records), _PAGE_SIZE):
-        part = records[start : start + _PAGE_SIZE]
-        filename = f"{name}-{start // _PAGE_SIZE + 1}.md"
-        lines = [
-            f"# {title}\n\n",
-            "[Back to dashboard](../summary.md)\n\n",
-            gen_header_and_alignment_rows(
-                [
-                    "Dandiset",
-                    "Version",
-                    "Original schema",
-                    "Modified",
-                    "Archive validation",
-                    "Source Pydantic",
-                    *_CANDIDATES.values(),
-                    "Diagnostics",
-                ]
-            ),
-        ]
-        for record in part:
-            case = _case_path(record).as_posix()
-            outcomes = record["comparison"][stage]
-            lines.append(
-                gen_row(
-                    (
-                        f"[{_cell(record['identifier'])}](../{case}/metadata.yaml)",
-                        _cell(record["version"]),
-                        _cell(str(record["metadata"].get("schemaVersion", ""))),
-                        _cell(record["modified"]),
-                        _cell(record["status"]),
-                        outcomes["source"]["status"],
-                        *(outcomes[key]["status"] for key in _CANDIDATES),
-                        f"[Comparison](../{case}/comparison.json)",
-                    )
+    filename = f"{name}.md"
+    lines = [
+        f"# {title}\n\n",
+        "[Back to dashboard](../summary.md)\n\n",
+        gen_header_and_alignment_rows(
+            [
+                "Dandiset",
+                "Version",
+                "Original schema",
+                "Modified",
+                "Archive validation",
+                "Source Pydantic",
+                *_CANDIDATES.values(),
+                "Diagnostics",
+            ]
+        ),
+    ]
+    for record in records:
+        case = _case_path(record).as_posix()
+        outcomes = record["comparison"][stage]
+        lines.append(
+            gen_row(
+                (
+                    f"[{_cell(record['identifier'])}](../{case}/metadata.yaml)",
+                    _cell(record["version"]),
+                    _cell(str(record["metadata"].get("schemaVersion", ""))),
+                    _cell(record["modified"]),
+                    _cell(record["status"]),
+                    outcomes["source"]["status"],
+                    *(outcomes[key]["status"] for key in _CANDIDATES),
+                    f"[Comparison](../{case}/comparison.json)",
                 )
             )
-        (output / "lists" / filename).write_text("".join(lines), encoding="utf-8")
-        links.append(f"[{start + 1}–{start + len(part)}](lists/{filename})")
-    return ", ".join(links)
+        )
+    (output / "lists" / filename).write_text("".join(lines), encoding="utf-8")
+    return f"lists/{filename}"
 
 
 def _comparison_table(counts: dict[str, dict[str, int]]) -> str:
@@ -210,7 +205,7 @@ def write_dashboard(
             if disagreements:
                 # Keep the smaller set of source-valid regressions together.
                 disagreements.sort(key=lambda r: _statuses(r, stage, candidate)[0])
-                pages = _write_case_pages(
+                link = _write_cases(
                     output,
                     f"{stage}-{candidate}",
                     f"{stage_label} · {label} disagreements with source Pydantic",
@@ -218,18 +213,23 @@ def write_dashboard(
                     stage,
                 )
                 lines.append(
-                    f"Browse {len(disagreements)} disagreements, source-only acceptances first. {pages}\n\n"
+                    f"[Browse {len(disagreements)} disagreements]({link}), source-only acceptances first.\n\n"
                 )
 
     if cases:
-        pages = _write_case_pages(
+        link = _write_cases(
             output,
             "cases",
             "All Dandiset versions · migrated metadata",
             cases,
             "migrated",
         )
-        lines.extend(("## All Dandiset versions\n\n", f"Browse by row. {pages}\n\n"))
+        lines.extend(
+            (
+                "## All Dandiset versions\n\n",
+                f"[Compare all versions on migrated metadata]({link}).\n\n",
+            )
+        )
     if provenance:
         lines.append("## Provenance\n\n")
         lines.extend(

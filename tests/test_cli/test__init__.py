@@ -13,8 +13,9 @@ runner = CliRunner()
 pytestmark = pytest.mark.ai_generated
 
 
-def test_cli_replay_and_recovery(tmp_path):
-    converted = tmp_path / "converted"
+@pytest.fixture
+def converted(tmp_path):
+    converted = tmp_path / "converted/dandischema"
     (converted / "models_linkml").mkdir(parents=True)
     (converted / "models.yaml").write_text(
         f"""id: https://example.org/dandi
@@ -42,6 +43,40 @@ classes:
         f"version = '{DANDI_SCHEMA_VERSION}'\n"
         "class Dandiset(BaseModel):\n    name: str\n"
     )
+    return converted
+
+
+@pytest.mark.parametrize(
+    "name", ["models.yaml", "models_linkml/dandiset.json", "models_linkml.py"]
+)
+def test_mismatched_conversion(converted, name):
+    path = converted / name
+    path.write_text(path.read_text().replace(DANDI_SCHEMA_VERSION, "0.1.0"))
+    if name != "models_linkml.py":
+        (converted / "models_linkml.py").write_text(
+            "raise AssertionError('Executed before checking schemas')"
+        )
+    result = runner.invoke(
+        app,
+        [
+            "linkml-translation",
+            "--converted-dir",
+            str(converted.parent),
+            "--replay",
+            str(converted),
+        ],
+    )
+    assert isinstance(result.exception, ValueError)
+    assert "does not match" in str(result.exception)
+
+
+def test_checkout_required():
+    result = runner.invoke(app, ["linkml-translation"])
+    assert result.exit_code == 2
+    assert "required" in result.output.lower() or "missing" in result.output.lower()
+
+
+def test_cli_replay_and_recovery(tmp_path, converted):
     archive = tmp_path / "archive"
     raw = archive / "000001/draft"
     raw.mkdir(parents=True)
@@ -58,7 +93,7 @@ classes:
         "INFO",
         "linkml-translation",
         "--converted-dir",
-        str(converted),
+        str(converted.parent),
         "--replay",
         str(archive),
     ]

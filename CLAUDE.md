@@ -51,7 +51,8 @@ Three layers, kept intentionally thin:
 - `cmd_funcs/` — the actual implementations for the `diff-manifests-reports` and `migrate-manifests-dandisets` commands.
 
 `translation.py` coordinates the dashboard.
-`artifacts.py` loads one trusted conversion, `comparison.py` runs the four validators, and `dashboard.py` writes counts and case reports.
+It reads a trusted checkout of `linkml-auto-converted`.
+`comparison.py` runs the four validators and `dashboard.py` writes counts and case reports.
 
 The manifests command validates each record **twice** — once through Pydantic (`pydantic_validate`) and once through a `jsonschema` validator built from `Model.model_json_schema()` with format checking on — and both error lists are stored on the report.
 Keep this behavior for manifests.

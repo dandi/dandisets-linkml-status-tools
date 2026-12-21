@@ -77,19 +77,13 @@ def linkml_translation(
         ),
     ] = "dandi",
     converted_dir: Annotated[
-        Path | None,
+        Path,
         typer.Option(
             exists=True,
             file_okay=False,
-            help="Trusted converted dandischema directory. Executes models_linkml.py.",
+            help="Trusted linkml-auto-converted checkout. Executes dandischema/models_linkml.py.",
         ),
-    ] = None,
-    converted_commit: Annotated[
-        str | None,
-        typer.Option(
-            help="Full SHA of a trusted dandi/dandi-schema conversion. Executes its generated Python."
-        ),
-    ] = None,
+    ],
     replay: Annotated[
         Path | None,
         typer.Option(
@@ -128,7 +122,6 @@ def linkml_translation(
         all_versions,
         replay,
         converted_dir,
-        converted_commit,
     )
 
 

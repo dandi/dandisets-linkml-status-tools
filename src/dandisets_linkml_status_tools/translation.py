@@ -6,14 +6,16 @@ import re
 from collections.abc import Iterator
 from importlib.metadata import distribution, version
 from pathlib import Path
-from shutil import rmtree
+from runpy import run_path
+from shutil import copyfile, rmtree
+from subprocess import check_output
 from tempfile import TemporaryDirectory
 
 import yaml
 from dandi.dandiapi import DandiAPIClient
 from dandischema import __version__ as source_version
+from dandischema.consts import DANDI_SCHEMA_VERSION
 
-from .artifacts import prepare_artifacts
 from .comparison import Comparator
 from .dashboard import write_dashboard
 from .tools import append_schema_links
@@ -96,73 +98,66 @@ def run_translation(
     include_unpublished: bool,
     all_versions: bool,
     replay: Path | None,
-    converted_dir: Path | None,
-    converted_commit: str | None = None,
+    converted_dir: Path,
 ) -> None:
-    if output.is_symlink() or (output.exists() and not output.is_dir()):
-        raise ValueError(f"Expected a report directory at {output}")
     for source in (replay, converted_dir):
         if source and source.resolve().is_relative_to(output.resolve()):
             raise ValueError("Choose an output directory separate from the input.")
+
+    package = converted_dir / "dandischema"
+    schema = package / "models.yaml"
+    direct = package / "models_linkml/dandiset.json"
+    for path in (schema, direct):
+        if (
+            yaml.safe_load(path.read_text(encoding="utf-8"))["version"]
+            != DANDI_SCHEMA_VERSION
+        ):
+            raise ValueError(f"{path} does not match schema {DANDI_SCHEMA_VERSION}")
+    generated = run_path(str(package / "models_linkml.py"))
+    if generated["version"] != DANDI_SCHEMA_VERSION:
+        raise ValueError("Generated Pydantic model does not match the source schema")
+    comparator = Comparator(schema, direct, generated["Dandiset"])
+
+    provenance = dict(
+        schema_version=DANDI_SCHEMA_VERSION,
+        dandischema=source_version,
+        linkml=version("linkml"),
+        pydantic=version("pydantic"),
+        jsonschema=version("jsonschema"),
+        metadata="saved" if replay else instance,
+    )
+    if (converted_dir / ".git").exists():
+        provenance["commit"] = check_output(
+            ["git", "rev-parse", "HEAD"], cwd=converted_dir, text=True
+        ).strip()
+    source_url = distribution("dandischema").read_text("direct_url.json")
+    if source_url:
+        revision = json.loads(source_url).get("vcs_info", {}).get("commit_id")
+        if revision:
+            provenance["source_commit"] = revision
+
+    records = (
+        saved_records(replay)
+        if replay
+        else live_records(instance, include_unpublished, all_versions)
+    )
+    cases = []
+    for record in records:
+        logger.info("Comparing %s @ %s", record["identifier"], record["version"])
+        record["comparison"] = comparator.compare(
+            record["metadata"], record["version"] != "draft"
+        )
+        cases.append(record)
+    if not cases:
+        raise ValueError("No Dandiset versions found. Keeping the previous report.")
+
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
-        staging = Path(temp) / "report"
-        staging.mkdir()
-        schema, direct, generated, provenance = prepare_artifacts(
-            staging, converted_dir, converted_commit
-        )
-        provenance.update(
-            dandischema=source_version,
-            linkml=version("linkml"),
-            pydantic=version("pydantic"),
-            jsonschema=version("jsonschema"),
-            metadata="saved" if replay else instance,
-        )
-        source_url = distribution("dandischema").read_text("direct_url.json")
-        if source_url:
-            revision = json.loads(source_url).get("vcs_info", {}).get("commit_id")
-            if revision:
-                provenance["source_commit"] = revision
-        comparator = Comparator(schema, direct, generated)
-        records = (
-            saved_records(replay)
-            if replay
-            else live_records(instance, include_unpublished, all_versions)
-        )
-
-        def comparisons() -> Iterator[dict]:
-            seen = set()
-            for record in records:
-                key = record["identifier"], record["version"]
-                if key in seen:
-                    raise ValueError(f"Duplicate Dandiset version {key}")
-                seen.add(key)
-                logger.info("Comparing %s @ %s", *key)
-                record["comparison"] = comparator.compare(
-                    record["metadata"], key[1] != "draft"
-                )
-                yield record
-            if not seen:
-                raise ValueError(
-                    "No Dandiset versions found. Keeping the previous report."
-                )
-
-        write_dashboard(staging, comparisons(), provenance)
+        staging = Path(temp)
+        write_dashboard(staging, cases, provenance)
+        copyfile(schema, staging / schema.name)
+        copyfile(direct, staging / direct.name)
         append_schema_links(staging, schema, direct)
-        # A killed process must leave the last good report recoverable.
-        previous = output.with_name(f".{output.name}.previous")
-        if previous.exists() or previous.is_symlink():
-            raise FileExistsError(
-                f"Check the previous report at {previous} before retrying."
-            )
-        moved = output.exists()
-        if moved:
-            output.rename(previous)
-        try:
-            staging.rename(output)
-        except BaseException:
-            if moved and not output.exists():
-                previous.rename(output)
-            raise
-        if moved:
-            rmtree(previous)
+        if output.exists():
+            rmtree(output)
+        staging.rename(output)
