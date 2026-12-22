@@ -107,16 +107,22 @@ def run_translation(
     package = converted_dir / "dandischema"
     schema = package / "models.yaml"
     direct = package / "models_linkml/dandiset.json"
+    pydantic_json = package / "models_pydantic/dandiset.json"
     for path in (schema, direct):
         if (
             yaml.safe_load(path.read_text(encoding="utf-8"))["version"]
             != DANDI_SCHEMA_VERSION
         ):
             raise ValueError(f"{path} does not match schema {DANDI_SCHEMA_VERSION}")
+    exported = json.loads(pydantic_json.read_text(encoding="utf-8"))
+    if exported["properties"]["schemaVersion"]["default"] != DANDI_SCHEMA_VERSION:
+        raise ValueError(
+            f"{pydantic_json} does not match schema {DANDI_SCHEMA_VERSION}"
+        )
     generated = run_path(str(package / "models_linkml.py"))
     if generated["version"] != DANDI_SCHEMA_VERSION:
         raise ValueError("Generated Pydantic model does not match the source schema")
-    comparator = Comparator(schema, direct, generated["Dandiset"])
+    comparator = Comparator(direct, pydantic_json, generated["Dandiset"])
 
     provenance = dict(
         schema_version=DANDI_SCHEMA_VERSION,
@@ -157,7 +163,28 @@ def run_translation(
         write_dashboard(staging, cases, provenance)
         copyfile(schema, staging / schema.name)
         copyfile(direct, staging / direct.name)
-        append_schema_links(staging, schema, direct)
+        exported_path = staging / "dandiset-pydantic.json"
+        copyfile(pydantic_json, exported_path)
+        schemas = {}
+        for model, validator in comparator.original_json.items():
+            published = model.__name__ == "PublishedDandiset"
+            filename = (
+                "published-dandiset-original.json"
+                if published
+                else "dandiset-original.json"
+            )
+            original = staging / filename
+            original.write_text(
+                json.dumps(validator.schema, indent=2) + "\n", encoding="utf-8"
+            )
+            schemas[
+                "Original JSON Schema (published)"
+                if published
+                else "Original JSON Schema"
+            ] = original
+        schemas["Direct JSON Schema"] = direct
+        schemas["JSON Schema from generated Pydantic"] = exported_path
+        append_schema_links(staging, schema, schemas)
         if output.exists():
             rmtree(output)
         staging.rename(output)

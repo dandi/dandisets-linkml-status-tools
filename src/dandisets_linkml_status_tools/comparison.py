@@ -7,16 +7,23 @@ from typing import Literal, TypedDict
 
 from dandischema import models
 from dandischema.metadata import migrate
-from jsonschema import Draft202012Validator
-from jsonschema.validators import validator_for
-from linkml.validator import Validator
-from linkml.validator.plugins import JsonschemaValidationPlugin
-from linkml.validator.report import Severity
+from dandischema.utils import TransitionalGenerateJsonSchema
+from jsonschema.protocols import Validator
 from pydantic import BaseModel, ValidationError
 
-ValidatorName = Literal["source", "direct", "linkml", "generated"]
+from .tools.jsonschema import jsonschema_validator
+
+ValidatorName = Literal[
+    "source", "original_json", "direct", "pydantic_json", "generated"
+]
 Stage = Literal["raw", "migrated", "normalized"]
-VALIDATORS: tuple[ValidatorName, ...] = ("source", "direct", "linkml", "generated")
+VALIDATORS: tuple[ValidatorName, ...] = (
+    "source",
+    "original_json",
+    "direct",
+    "pydantic_json",
+    "generated",
+)
 
 
 class Outcome(TypedDict):
@@ -65,23 +72,44 @@ def _validate_model(
     return _validation_outcome(()), instance
 
 
+def _validate_json(validator: Validator, metadata: dict) -> Outcome:
+    try:
+        return _validation_outcome(
+            _path_message(error.absolute_path, error.message)
+            for error in validator.iter_errors(metadata)
+        )
+    except Exception as exc:
+        return _error(exc)
+
+
 class Comparator:
     """Reuse the same validators across all records in a comparison."""
 
-    def __init__(self, schema: Path, direct: Path, generated: type[BaseModel]) -> None:
+    def __init__(
+        self, direct: Path, pydantic_json: Path, generated: type[BaseModel]
+    ) -> None:
         if models.Dandiset.__module__ == "dandischema.models_linkml":
             raise ValueError(
                 "Install the original dandischema as the source. Pass generated files via --converted-dir."
             )
-        direct_schema = json.loads(direct.read_text(encoding="utf-8"))
-        validator_class = validator_for(direct_schema, default=Draft202012Validator)
-        validator_class.check_schema(direct_schema)
-        self._direct = validator_class(direct_schema)
-        self._linkml = Validator(
-            schema, validation_plugins=[JsonschemaValidationPlugin()]
+        self._published = getattr(models, "PublishedDandiset", models.Dandiset)
+        # Match dandischema.metadata.publish_model_schemata, including its handling of nulls.
+        self.original_json = {
+            model: jsonschema_validator(
+                model.model_json_schema(
+                    schema_generator=TransitionalGenerateJsonSchema
+                ),
+                check_format=True,
+            )
+            for model in dict.fromkeys((models.Dandiset, self._published))
+        }
+        self._direct, self._pydantic_json = (
+            jsonschema_validator(
+                json.loads(path.read_text(encoding="utf-8")), check_format=True
+            )
+            for path in (direct, pydantic_json)
         )
         self._generated = generated
-        self._published = getattr(models, "PublishedDandiset", models.Dandiset)
 
     def compare(
         self, metadata: dict, published: bool
@@ -127,28 +155,10 @@ class Comparator:
     ) -> tuple[dict[ValidatorName, Outcome], BaseModel | None]:
         source_outcome, instance = _validate_model(source, metadata)
         generated_outcome, _ = _validate_model(self._generated, metadata)
-        try:
-            direct_outcome = _validation_outcome(
-                _path_message(error.absolute_path, error.message)
-                for error in self._direct.iter_errors(metadata)
-            )
-        except Exception as exc:
-            direct_outcome = _error(exc)
-        try:
-            linkml_outcome = _validation_outcome(
-                _path_message(result.source.absolute_path, result.source.message)
-                if result.source is not None
-                else result.message
-                for result in self._linkml.iter_results(
-                    metadata, target_class="Dandiset"
-                )
-                if result.severity in (Severity.ERROR, Severity.FATAL)
-            )
-        except Exception as exc:
-            linkml_outcome = _error(exc)
         return {
             "source": source_outcome,
-            "direct": direct_outcome,
-            "linkml": linkml_outcome,
+            "original_json": _validate_json(self.original_json[source], metadata),
+            "direct": _validate_json(self._direct, metadata),
+            "pydantic_json": _validate_json(self._pydantic_json, metadata),
             "generated": generated_outcome,
         }, instance

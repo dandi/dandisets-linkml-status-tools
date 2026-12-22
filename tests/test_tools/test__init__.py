@@ -104,7 +104,9 @@ def test_output_reports_schema_rep_failure(mocker, tmp_path):
 
     output_path.mkdir()
     append_schema_links(
-        output_path, tmp_path / "models.yaml", tmp_path / "dandiset.json"
+        output_path,
+        tmp_path / "models.yaml",
+        {"Direct JSON Schema": tmp_path / "dandiset.json"},
     )
 
     owl = output_path / "dandi-linkml-schema.owl.ttl"

@@ -6,8 +6,8 @@
 
 ## Compare Dandiset validators
 
-The `linkml-translation` command compares the original DANDI Pydantic model with direct JSON Schema, the LinkML validator and the generated Pydantic model.
-It reads the three generated artifacts from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
+The `linkml-translation` command compares the original and generated Pydantic models and three JSON Schemas.
+It reads the converted files from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
 It also generates OWL and SHACL from that LinkML schema.
 A failed OWL or SHACL export appears in the report and leaves the validation results available.
 
@@ -50,15 +50,18 @@ Keep the input and output directories separate.
 
 Open `linkml_translation/dandi/summary.md` under the output root.
 The default root is `reports`.
-The dashboard pairs each candidate with source Pydantic on the same inputs.
+The dashboard pairs each candidate with the original Pydantic model on the same inputs.
 
 - **Raw** uses the archived fields without `@context`.
 - **Migrated** applies `dandischema.metadata.migrate` with initial validation disabled.
-- **Normalized** uses only migrated records accepted by source Pydantic.
+- **Normalized** uses only migrated records accepted by the original Pydantic model.
   It serializes them with field aliases and omits nulls.
 
-Direct JSON Schema uses the default JSON Schema validation behavior without optional format checks.
-The LinkML validator uses its own JSON Schema plugin defaults.
+The original JSON Schema uses DANDI’s publication settings for the original Pydantic model.
+The other two come from `models_linkml/dandiset.json` (directly from LinkML) and `models_pydantic/dandiset.json` (through the generated Pydantic model).
+All three use the same JSON Schema validator settings with format checking enabled.
+Each file retains its declared draft and constraints.
+The dashboard links to records where the schemas disagree.
 A disagreement shows where to investigate.
 It does not establish which validator is correct.
 

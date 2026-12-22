@@ -38,6 +38,15 @@ classes:
             {"version": DANDI_SCHEMA_VERSION, "type": "object", "required": ["name"]}
         )
     )
+    (converted / "models_pydantic").mkdir()
+    (converted / "models_pydantic/dandiset.json").write_text(
+        json.dumps(
+            {
+                "properties": {"schemaVersion": {"default": DANDI_SCHEMA_VERSION}},
+                "required": ["name"],
+            }
+        )
+    )
     (converted / "models_linkml.py").write_text(
         "from pydantic import BaseModel\n"
         f"version = '{DANDI_SCHEMA_VERSION}'\n"
@@ -47,7 +56,13 @@ classes:
 
 
 @pytest.mark.parametrize(
-    "name", ["models.yaml", "models_linkml/dandiset.json", "models_linkml.py"]
+    "name",
+    [
+        "models.yaml",
+        "models_linkml/dandiset.json",
+        "models_pydantic/dandiset.json",
+        "models_linkml.py",
+    ],
 )
 def test_mismatched_conversion(converted, name):
     path = converted / name
@@ -100,6 +115,13 @@ def test_cli_replay_and_recovery(tmp_path, converted):
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.exception
     output = tmp_path / "linkml_translation/dandi"
+    assert (output / "dandiset-pydantic.json").read_bytes() == (
+        converted / "models_pydantic/dandiset.json"
+    ).read_bytes()
+    assert (output / "dandiset-original.json").is_file()
+    assert "[Original JSON Schema](./dandiset-original.json)" in (
+        output / "summary.md"
+    ).read_text(encoding="utf-8")
     (record,) = saved_records(output)
     assert record["metadata"] == {"schemaVersion": DANDI_SCHEMA_VERSION}
     assert record["status"] == "Valid"

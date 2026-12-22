@@ -52,7 +52,7 @@ Three layers, kept intentionally thin:
 
 `translation.py` coordinates the dashboard.
 It reads a trusted checkout of `linkml-auto-converted`.
-`comparison.py` runs the four validators and `dashboard.py` writes counts and case reports.
+`comparison.py` checks two Pydantic models and three JSON Schemas and `dashboard.py` writes counts and case reports.
 
 The manifests command validates each record **twice** — once through Pydantic (`pydantic_validate`) and once through a `jsonschema` validator built from `Model.model_json_schema()` with format checking on — and both error lists are stored on the report.
 Keep this behavior for manifests.

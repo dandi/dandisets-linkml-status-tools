@@ -249,11 +249,11 @@ def gen_schema_rep_ref(label: str, fname: str, failure: str | None) -> str:
     return f"- DANDI LinkML schema as {label}: **failed to generate**: `{failure}`\n"
 
 
-def append_schema_links(output: Path, schema: Path, direct: Path) -> None:
+def append_schema_links(output: Path, schema: Path, schemas: dict[str, Path]) -> None:
     with (output / "summary.md").open("a", encoding="utf-8") as summary:
-        summary.write(
-            f"\n## Schemas\n\n- [LinkML](./{schema.name})\n- [Direct JSON Schema](./{direct.name})\n"
-        )
+        summary.write(f"\n## Schemas\n\n- [LinkML](./{schema.name})\n")
+        for label, path in schemas.items():
+            summary.write(f"- [{label}](./{path.name})\n")
         for fmt in ("owl", "shacl"):
             filename = f"dandi-linkml-schema.{fmt}.ttl"
             failure = output_dandi_linkml_schema_rep(schema, output / filename, fmt)

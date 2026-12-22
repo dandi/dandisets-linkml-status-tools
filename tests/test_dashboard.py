@@ -36,7 +36,9 @@ def _record(
                     else [],
                 }
                 for validator, status in zip(
-                    ("source", "direct", "linkml", "generated"), statuses, strict=True
+                    ("source", "original_json", "direct", "pydantic_json", "generated"),
+                    (statuses[0], *statuses),
+                    strict=True,
                 )
             }
             for stage, statuses in results.items()
@@ -67,12 +69,23 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
 
     summary = (output / "summary.md").read_text(encoding="utf-8")
     assert summary.index("## Migrated metadata") < summary.index("## Raw metadata")
-    assert summary.index("### Direct JSON Schema") < summary.index("### LinkML")
+    assert summary.index("### Direct JSON Schema") < summary.index(
+        "### JSON Schema from generated Pydantic"
+    )
     assert "Accepted only by Original Pydantic" in summary
-    for validator in ("Direct JSON Schema", "LinkML", "Generated Pydantic"):
+    for validator in (
+        "Direct JSON Schema",
+        "JSON Schema from generated Pydantic",
+        "Generated Pydantic",
+    ):
         assert f"Accepted only by {validator}" in summary
         assert f"{validator} errors | {validator} skips" in summary
     assert "abc123" in summary
+    assert "Original JSON Schema vs. Direct JSON Schema · 2 disagreements" in summary
+    pairs = (output / "lists/migrated-direct-pydantic_json.md").read_text(
+        encoding="utf-8"
+    )
+    assert "000022" in pairs and "000021" not in pairs
     _check_report_links(output / "summary.md")
 
     aggregate = json.loads((output / "summary.json").read_text(encoding="utf-8"))
@@ -96,13 +109,13 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
     assert counts["raw"]["direct"]["all"]["both_accept"] == 5
     assert counts["raw"]["generated"]["all"]["candidate_skip"] == 5
     assert counts["migrated"]["generated"]["all"]["candidate_error"] == 5
-    assert counts["normalized"]["linkml"]["all"]["only_candidate_accepts"] == 5
+    assert counts["normalized"]["pydantic_json"]["all"]["only_candidate_accepts"] == 5
 
     disagreements = output / "lists/migrated-direct.md"
     _check_report_links(disagreements)
     listing = disagreements.read_text(encoding="utf-8")
     assert (
-        "Original Pydantic | Direct JSON Schema | LinkML | Generated Pydantic"
+        "Original Pydantic | Original JSON Schema | Direct JSON Schema | JSON Schema from generated Pydantic | Generated Pydantic"
         in listing
     )
     assert "../000020/draft/metadata.yaml" in listing

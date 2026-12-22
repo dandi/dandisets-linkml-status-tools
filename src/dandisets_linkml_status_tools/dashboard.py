@@ -20,8 +20,9 @@ _STAGES = {
     "normalized": "Normalized metadata",
 }
 _CANDIDATES = {
+    "original_json": "Original JSON Schema",
     "direct": "Direct JSON Schema",
-    "linkml": "LinkML",
+    "pydantic_json": "JSON Schema from generated Pydantic",
     "generated": "Generated Pydantic",
 }
 _GROUPS = {"all": "All", "published": "Published", "draft": "Draft"}
@@ -182,9 +183,13 @@ def write_dashboard(
         "Pydantic model produces for migrated records it accepts. Records it rejects "
         "are skipped at this stage.\n\n",
         "- **Original Pydantic** shows what the original DANDI model accepts.\n"
-        "- **Direct JSON Schema** checks whether the JSON Schema generated from "
-        "LinkML accepts the same records, without optional format checks.\n"
-        "- **LinkML** shows how LinkML’s own validator handles those records.\n"
+        "- **Original JSON Schema** checks the JSON Schema that DANDI exports from "
+        "the original Pydantic model. It shows which differences predate conversion.\n"
+        "- **Direct JSON Schema** tests the schema generated directly from LinkML.\n"
+        "- **JSON Schema from generated Pydantic** tests the schema exported "
+        "after converting LinkML back to Pydantic. All three JSON Schema checks use "
+        "the same validator settings, including format checks, and follow each "
+        "file’s declared JSON Schema draft.\n"
         "- **Generated Pydantic** checks whether converting the LinkML schema "
         "back to Pydantic changes which records pass.\n\n",
         "An unavailable comparison means at least one check failed to run or was "
@@ -193,6 +198,30 @@ def write_dashboard(
     ]
     for stage, stage_label in _STAGES.items():
         lines.append(f"## {stage_label}\n\n")
+        for left, right in (
+            ("original_json", "direct"),
+            ("original_json", "pydantic_json"),
+            ("direct", "pydantic_json"),
+        ):
+            differences = [
+                record
+                for record in cases
+                if {record["comparison"][stage][key]["status"] for key in (left, right)}
+                == {"accept", "reject"}
+            ]
+            if differences:
+                title = f"{_CANDIDATES[left]} vs. {_CANDIDATES[right]}"
+                link = _write_cases(
+                    output,
+                    f"{stage}-{left}-{right}",
+                    f"{stage_label} · {title}",
+                    differences,
+                    stage,
+                )
+                lines.append(
+                    f"- [{title} · {len(differences)} disagreements]({link})\n"
+                )
+        lines.append("\n")
         for candidate, label in _CANDIDATES.items():
             lines.extend(
                 (
