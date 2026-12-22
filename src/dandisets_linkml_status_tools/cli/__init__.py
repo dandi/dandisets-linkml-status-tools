@@ -3,13 +3,11 @@ import logging
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 import typer
-from dandi.dandiapi import DandiAPIClient
 from dandischema.models import Asset, Dandiset, PublishedAsset, PublishedDandiset
 from pydantic import ValidationError
-from pydantic2linkml.cli.tools import LogLevel
 
 from dandisets_linkml_status_tools.models import (
     ASSET_VALIDATION_REPORTS_ADAPTER,
@@ -21,19 +19,15 @@ from dandisets_linkml_status_tools.models import (
     DandiMetadata,
     DandisetValidationReport,
     DandisetValidationReportsType,
+    LogLevel,
 )
 from dandisets_linkml_status_tools.tools import (
-    compile_dandiset_linkml_translation_report,
     create_or_replace_dir,
     get_direct_subdirs,
-    output_reports,
     pydantic_validate,
     write_reports,
 )
 from dandisets_linkml_status_tools.tools.jsonschema import err_lst, jsonschema_validator
-
-if TYPE_CHECKING:
-    from dandisets_linkml_status_tools.models import DandisetLinkmlTranslationReport
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +57,7 @@ def main(
     # Set log level of the CLI
     logging.basicConfig(
         format="[%(asctime)s]%(levelname)s:%(name)s:%(message)s",
-        level=getattr(logging, log_level),
+        level=getattr(logging, log_level.value),
     )
 
 
@@ -74,57 +68,99 @@ def linkml_translation(
         bool, typer.Option("--include-unpublished", "-u")
     ] = False,
     dandi_instance: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--dandi-instance",
             "-i",
-            help="The DANDI server instance from which the dandiset metadata are "
-            "downloaded",
+            help="Download metadata from this DANDI instance. Defaults to dandi.",
         ),
-    ] = "dandi",
+    ] = None,
+    converted_dir: Annotated[
+        Path,
+        typer.Option(
+            exists=True,
+            file_okay=False,
+            help="Trusted linkml-auto-converted checkout. Executes dandischema/models_linkml.py.",
+        ),
+    ],
+    replay: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            file_okay=False,
+            help="Read every saved ID/version/metadata.yaml under this directory.",
+        ),
+    ] = None,
+    simulate_publication: Annotated[
+        bool,
+        typer.Option(
+            help="Check copies of saved drafts before and after adding publication fields."
+        ),
+    ] = False,
+    asset_manifest: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="Read metadata from a local assets.jsonld file without downloading the Assets.",
+        ),
+    ] = None,
+    all_versions: Annotated[
+        bool, typer.Option(help="Fetch every published version in addition to drafts.")
+    ] = False,
 ):
-    """
-    Generate reports of DANDI model translation from Pydantic to LinkML with a summary
-    """
-    output_path = config["output_dir_path"] / "linkml_translation" / dandi_instance
+    """Compare DANDI and LinkML validation results for Dandisets or Assets."""
+    from dandisets_linkml_status_tools.translation import run_translation
 
-    validation_reports: list[DandisetLinkmlTranslationReport] = []
-
-    with DandiAPIClient.for_dandi_instance(dandi_instance) as client:
-        # Generate validation reports for danidsets
-        for dandiset in client.get_dandisets(draft=include_unpublished, order="id"):
-            dandiset_id = dandiset.identifier
-            logger.info("Processing dandiset %s", dandiset_id)
-
-            most_recent_published_version = dandiset.most_recent_published_version
-
-            if most_recent_published_version is not None:
-                # === The dandiset has been published ===
-                # Get the draft version
-                dandiset_draft = dandiset.for_version(dandiset.draft_version)
-
-                # Get the latest published version
-                dandiset_latest = dandiset.for_version(most_recent_published_version)
-
-                # Handle the latest published version
-                report_on_latest = compile_dandiset_linkml_translation_report(
-                    dandiset_latest, is_dandiset_published=True
-                )
-                validation_reports.append(report_on_latest)
-            else:
-                # === The dandiset has never been published ===
-                # === Only a draft version is available ===
-                dandiset_draft = dandiset
-
-            # Handle the draft version
-            report_on_draft = compile_dandiset_linkml_translation_report(
-                dandiset_draft, is_dandiset_published=False
+    if simulate_publication and not (asset_manifest or replay):
+        raise typer.BadParameter(
+            "Use --simulate-publication with --replay or --asset-manifest."
+        )
+    if asset_manifest:
+        if replay or include_unpublished or all_versions or dandi_instance is not None:
+            raise typer.BadParameter(
+                "Use --asset-manifest without replay or Dandiset selection options. "
+                "Omit --replay, --include-unpublished, --all-versions and --dandi-instance."
             )
-            validation_reports.append(report_on_draft)
+        run_translation(
+            config["output_dir_path"] / "linkml_translation" / "assets",
+            "dandi",
+            False,
+            False,
+            None,
+            converted_dir,
+            asset_manifest=asset_manifest,
+            simulate_publication=simulate_publication,
+        )
+        return
 
-    output_reports(validation_reports, output_path)
+    if replay and (include_unpublished or all_versions):
+        raise typer.BadParameter(
+            "Replay already includes every saved version. Omit live selection flags."
+        )
+    from urllib.parse import quote
 
-    logger.info("Success!")
+    if dandi_instance is None:
+        dandi_instance = "dandi"
+    if dandi_instance.startswith(("https://", "http://")):
+        directory = quote(dandi_instance, safe="")
+    elif (
+        not dandi_instance.isascii()
+        or not dandi_instance.replace("-", "").replace("_", "").isalnum()
+    ):
+        raise typer.BadParameter("Expected a DANDI instance name.")
+    else:
+        directory = dandi_instance
+    output = config["output_dir_path"] / "linkml_translation" / directory
+    run_translation(
+        output,
+        dandi_instance,
+        include_unpublished,
+        all_versions,
+        replay,
+        converted_dir,
+        simulate_publication=simulate_publication,
+    )
 
 
 # Subdirectory for reports on manifests

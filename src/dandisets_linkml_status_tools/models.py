@@ -1,6 +1,7 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple, TypeAlias
 
@@ -15,13 +16,20 @@ from pydantic import (
     PlainSerializer,
     TypeAdapter,
 )
-from pydantic2linkml.cli.tools import LogLevel
 from typing_extensions import TypedDict  # Required for Python < 3.12 by Pydantic
 
 # Dandi metadata instances are always objects in JSON
 DandiMetadata: TypeAlias = dict[str, Any]
 
 PydanticValidationErrsType: TypeAlias = list[dict[str, Any]]
+
+
+class LogLevel(str, Enum):
+    DEBUG = "DEBUG"
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
 
 
 class Config(TypedDict):

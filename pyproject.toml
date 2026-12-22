@@ -25,9 +25,10 @@ dependencies = [
   "dandi~=0.63",
   "dandischema>=0.10.2",
   "eval-type-backport>=0.2.0",
+  "ijson>=3.6",
   "jsondiff",
   "jsonschema[format]",
-  "pydantic2linkml @ git+https://github.com/dandi/pydantic2linkml.git",
+  "linkml>=1.12,<2",
   "pyyaml>=6.0.2",
   "typer",
 ]
