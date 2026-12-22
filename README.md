@@ -71,6 +71,11 @@ Each version retains `metadata.json` and `metadata.yaml`.
 A single `comparison.json` replaces the separate Pydantic and LinkML error files.
 It records acceptance, rejection, execution errors and skipped checks for every stage.
 
+The summary’s provenance records the JSON Schema format checks and draft selection settings and the SHA-256 digests of the conversion files.
+The metadata digest hashes one compact JSON array per version, followed by a newline.
+Each array contains the Dandiset identifier, version and raw metadata without `@context`.
+Versions and object keys are sorted, so input order and YAML formatting do not affect the digest.
+
 ## Compare Asset metadata from a manifest
 
 Use the same installation and converted checkout as above.

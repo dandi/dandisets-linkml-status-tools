@@ -17,6 +17,7 @@ ValidatorName = Literal[
     "source", "original_json", "direct", "pydantic_json", "generated"
 ]
 Stage = Literal["raw", "migrated", "normalized"]
+JSONSCHEMA_CHECK_FORMAT = True
 VALIDATORS: tuple[ValidatorName, ...] = (
     "source",
     "original_json",
@@ -82,6 +83,12 @@ def _validate_json(validator: Validator, metadata: dict) -> Outcome:
         return _error(exc)
 
 
+def raw_metadata(metadata: dict) -> dict:
+    raw = dict(metadata)
+    raw.pop("@context", None)
+    return raw
+
+
 class Comparator:
     """Reuse the same validators across all records in a comparison."""
 
@@ -110,13 +117,14 @@ class Comparator:
                 model.model_json_schema(
                     schema_generator=TransitionalGenerateJsonSchema
                 ),
-                check_format=True,
+                check_format=JSONSCHEMA_CHECK_FORMAT,
             )
             for model in dict.fromkeys((self._source, self._published))
         }
         self._direct, self._pydantic_json = (
             jsonschema_validator(
-                json.loads(path.read_text(encoding="utf-8")), check_format=True
+                json.loads(path.read_text(encoding="utf-8")),
+                check_format=JSONSCHEMA_CHECK_FORMAT,
             )
             for path in (direct, pydantic_json)
         )
@@ -125,8 +133,7 @@ class Comparator:
     def compare(
         self, metadata: dict, published: bool
     ) -> dict[Stage, dict[ValidatorName, Outcome]]:
-        raw = dict(metadata)
-        raw.pop("@context", None)
+        raw = raw_metadata(metadata)
         source = self._published if published else self._source
         raw_outcomes, raw_instance = self._validate(raw, source)
         if self._asset:

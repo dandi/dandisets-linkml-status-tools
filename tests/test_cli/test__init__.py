@@ -1,11 +1,13 @@
 import json
 from datetime import datetime, timezone
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
 from dandischema.consts import DANDI_SCHEMA_VERSION
 from typer.testing import CliRunner
 
+from dandisets_linkml_status_tools import translation
 from dandisets_linkml_status_tools.cli import app
 from dandisets_linkml_status_tools.translation import live_records, saved_records
 
@@ -136,6 +138,64 @@ def test_cli_replay_and_recovery(tmp_path, converted):
     assert result.exit_code != 0
     assert "No Dandiset versions found" in str(result.exception)
     assert report.read_bytes() == original
+
+
+def test_replay_provenance_identifies_inputs(tmp_path, converted, monkeypatch):
+    archive = tmp_path / "archive"
+    draft = archive / "000001/draft/metadata.yaml"
+    published = archive / "000001/0.1.0/metadata.yaml"
+    for path in (draft, published):
+        path.parent.mkdir(parents=True)
+        path.write_text(f"schemaVersion: {DANDI_SCHEMA_VERSION}\nname: example\n")
+
+    def provenance():
+        result = runner.invoke(
+            app,
+            [
+                "-o",
+                str(tmp_path),
+                "linkml-translation",
+                "--converted-dir",
+                str(converted.parent),
+                "--replay",
+                str(archive),
+            ],
+        )
+        assert result.exit_code == 0, result.exception
+        summary = tmp_path / "linkml_translation/dandi/summary.json"
+        return json.loads(summary.read_text())["provenance"]
+
+    initial = provenance()
+    direct = converted / "models_linkml/dandiset.json"
+    assert (
+        initial["direct_json_schema_sha256"] == sha256(direct.read_bytes()).hexdigest()
+    )
+    assert initial["jsonschema_check_format"] == "true"
+    assert all(str(tmp_path) not in value for value in initial.values())
+
+    draft.write_text(
+        f"name: example\nschemaVersion: {DANDI_SCHEMA_VERSION}\n'@context': ignored\n"
+    )
+    monkeypatch.setattr(
+        translation, "saved_records", lambda path: reversed(list(saved_records(path)))
+    )
+    assert provenance() == initial
+
+    draft.write_text(draft.read_text().replace("example", "edited"))
+    edited_metadata = provenance()
+    assert edited_metadata["metadata_sha256"] != initial["metadata_sha256"]
+    assert (
+        edited_metadata["direct_json_schema_sha256"]
+        == initial["direct_json_schema_sha256"]
+    )
+
+    direct.write_text(direct.read_text().replace('"name"', '"url"'))
+    edited_schema = provenance()
+    assert edited_schema["metadata_sha256"] == edited_metadata["metadata_sha256"]
+    assert (
+        edited_schema["direct_json_schema_sha256"]
+        != initial["direct_json_schema_sha256"]
+    )
 
 
 @pytest.mark.parametrize("all_versions", [False, True])

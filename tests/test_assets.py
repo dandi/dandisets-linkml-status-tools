@@ -170,3 +170,23 @@ def test_asset_manifest_symlink_inside_output_is_preserved(asset_run):
     assert isinstance(result.exception, ValueError)
     assert "separate from the input" in str(result.exception)
     assert link.is_symlink()
+
+
+def test_asset_report_keeps_previous_run_if_schema_changes(asset_run, monkeypatch):
+    manifest, output, command = asset_run
+    manifest.write_text("[]")
+    output.mkdir(parents=True)
+    previous = output / "summary.json"
+    previous.write_text("previous")
+    original = assets.write_asset_report
+
+    def change_schema(*args):
+        original(*args)
+        direct = manifest.parent / "converted/dandischema/models_linkml/asset.json"
+        direct.write_text("{}")
+
+    monkeypatch.setattr(assets, "write_asset_report", change_schema)
+    result = CliRunner().invoke(app, command)
+    assert isinstance(result.exception, ValueError)
+    assert "Conversion files changed" in str(result.exception)
+    assert previous.read_text() == "previous"

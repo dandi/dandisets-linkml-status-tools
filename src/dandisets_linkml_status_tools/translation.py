@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
+from hashlib import sha256
 from importlib.metadata import distribution, version
 from pathlib import Path
 from runpy import run_path
@@ -16,7 +17,7 @@ from dandi.dandiapi import DandiAPIClient
 from dandischema import __version__ as source_version
 from dandischema.consts import DANDI_SCHEMA_VERSION
 
-from .comparison import Comparator
+from .comparison import JSONSCHEMA_CHECK_FORMAT, Comparator, raw_metadata
 from .dashboard import write_dashboard
 from .tools import append_schema_links
 
@@ -118,6 +119,26 @@ def run_translation(
     filename = "asset.json" if asset_manifest else "dandiset.json"
     direct = package / "models_linkml" / filename
     pydantic_json = package / "models_pydantic" / filename
+    pydantic_model = package / "models_linkml.py"
+    artifacts = {
+        "linkml_schema_sha256": schema,
+        "direct_json_schema_sha256": direct,
+        "pydantic_json_schema_sha256": pydantic_json,
+        "generated_pydantic_sha256": pydantic_model,
+    }
+    fingerprints = {
+        key: sha256(path.read_bytes()).hexdigest() for key, path in artifacts.items()
+    }
+
+    def verify_artifacts() -> None:
+        if any(
+            sha256(path.read_bytes()).hexdigest() != fingerprints[key]
+            for key, path in artifacts.items()
+        ):
+            raise ValueError(
+                "Conversion files changed during the comparison. Retry with a fixed checkout."
+            )
+
     for path in (schema, direct):
         if (
             yaml.safe_load(path.read_text(encoding="utf-8"))["version"]
@@ -129,7 +150,7 @@ def run_translation(
         raise ValueError(
             f"{pydantic_json} does not match schema {DANDI_SCHEMA_VERSION}"
         )
-    generated = run_path(str(package / "models_linkml.py"))
+    generated = run_path(str(pydantic_model))
     if generated["version"] != DANDI_SCHEMA_VERSION:
         raise ValueError("Generated Pydantic model does not match the source schema")
     comparator = Comparator(
@@ -150,6 +171,9 @@ def run_translation(
         else "saved"
         if replay
         else instance,
+        jsonschema_check_format=str(JSONSCHEMA_CHECK_FORMAT).lower(),
+        jsonschema_draft="declared draft or installed default",
+        **fingerprints,
     )
     if (converted_dir / ".git").exists():
         provenance["commit"] = check_output(
@@ -168,6 +192,7 @@ def run_translation(
         with TemporaryDirectory(dir=output.parent) as temp:
             staging = Path(temp)
             write_asset_report(staging, asset_manifest, comparator, provenance)
+            verify_artifacts()
             if output.exists():
                 rmtree(output)
             staging.rename(output)
@@ -178,15 +203,24 @@ def run_translation(
         if replay
         else live_records(instance, include_unpublished, all_versions)
     )
-    cases = []
-    for record in records:
+    cases = sorted(
+        records, key=lambda record: (record["identifier"], record["version"])
+    )
+    if not cases:
+        raise ValueError("No Dandiset versions found. Keeping the previous report.")
+    snapshot = sha256()
+    for record in cases:
         logger.info("Comparing %s @ %s", record["identifier"], record["version"])
+        canonical = json.dumps(
+            (record["identifier"], record["version"], raw_metadata(record["metadata"])),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        snapshot.update(canonical.encode("utf-8") + b"\n")
         record["comparison"] = comparator.compare(
             record["metadata"], record["version"] != "draft"
         )
-        cases.append(record)
-    if not cases:
-        raise ValueError("No Dandiset versions found. Keeping the previous report.")
+    provenance["metadata_sha256"] = snapshot.hexdigest()
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
@@ -216,6 +250,7 @@ def run_translation(
         schemas["Direct JSON Schema"] = direct
         schemas["JSON Schema from generated Pydantic"] = exported_path
         append_schema_links(staging, schema, schemas)
+        verify_artifacts()
         if output.exists():
             rmtree(output)
         staging.rename(output)
