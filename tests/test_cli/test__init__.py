@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from dandischema.consts import DANDI_SCHEMA_VERSION
+from rich.text import Text
 from typer.testing import CliRunner
 
 from dandisets_linkml_status_tools import translation
@@ -242,7 +243,7 @@ def test_publication_is_only_available_on_saved_inputs(converted):
         ],
     )
     assert result.exit_code == 2
-    assert "with --replay or --asset-manifest" in result.output
+    assert "with --replay or --asset-manifest" in Text.from_ansi(result.output).plain
 
 
 def test_publication_diagnostic_keeps_ordinary_comparisons(tmp_path, converted):

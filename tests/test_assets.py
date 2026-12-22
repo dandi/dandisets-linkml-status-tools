@@ -4,6 +4,7 @@ from hashlib import sha256
 import pytest
 from dandischema import models
 from pydantic import BaseModel, ConfigDict
+from rich.text import Text
 from typer.testing import CliRunner
 
 from dandisets_linkml_status_tools import assets, translation
@@ -141,7 +142,7 @@ def test_asset_manifest_rejects_other_input_modes(asset_run, suffix):
     manifest.write_text("[]")
     result = CliRunner().invoke(app, command + suffix)
     assert result.exit_code == 2, result.exception
-    assert "Use --asset-manifest without replay" in result.output
+    assert "Use --asset-manifest without replay" in Text.from_ansi(result.output).plain
     assert not output.exists()
 
 
