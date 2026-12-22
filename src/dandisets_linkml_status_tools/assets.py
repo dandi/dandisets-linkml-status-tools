@@ -1,0 +1,135 @@
+"""Report validation outcomes for the Asset metadata in one manifest."""
+
+import json
+from collections import Counter
+from collections.abc import Callable, Iterator
+from hashlib import sha256
+from pathlib import Path
+
+import ijson
+
+from .comparison import VALIDATORS, Comparator
+from .tools.md import gen_header_and_alignment_rows, gen_row
+
+_CHUNK_SIZE = 64 * 1024
+_LABELS = {
+    "source": "Original Pydantic",
+    "original_json": "Original JSON Schema",
+    "direct": "Direct JSON Schema from LinkML",
+    "pydantic_json": "JSON Schema from generated Pydantic",
+    "generated": "Generated Pydantic",
+}
+_STATUSES = ("accept", "reject", "error", "skip")
+
+
+def _manifest_records(
+    path: Path, hash_bytes: Callable[[bytes], None]
+) -> Iterator[dict]:
+    """Stream a JSON array of objects and hash the same bytes used for validation."""
+
+    def chunks():
+        with path.open("rb") as stream:
+            while chunk := stream.read(_CHUNK_SIZE):
+                hash_bytes(chunk)
+                yield chunk
+
+    events = ijson.parse(ijson.from_iter(chunks()), use_float=True)
+    try:
+        if next(events, None) != ("", "start_array", None):
+            raise ValueError("Expected an Asset manifest containing a JSON array.")
+        for index, record in enumerate(ijson.items(events, "item")):
+            if not isinstance(record, dict):
+                raise ValueError(f"Expected a metadata object at Asset index {index}.")
+            yield record
+    except ijson.JSONError as exc:
+        raise ValueError(f"Invalid Asset manifest {path}") from exc
+
+
+def write_asset_report(
+    output: Path, manifest: Path, comparator: Comparator, provenance: dict[str, str]
+) -> None:
+    digest = sha256()
+    stages = ("raw", "migrated", "normalized")
+    status_counts = {
+        stage: {name: Counter(dict.fromkeys(_STATUSES, 0)) for name in VALIDATORS}
+        for stage in stages
+    }
+    pairs = [
+        (left, right)
+        for left in ("source", "original_json")
+        for right in VALIDATORS
+        if right != left and (left, right) != ("original_json", "source")
+    ]
+    pairwise_counts = {
+        stage: {f"{left}/{right}": Counter() for left, right in pairs}
+        for stage in stages
+    }
+    total = 0
+    with (output / "diagnostics.jsonl").open("w", encoding="utf-8") as diagnostics:
+        for index, metadata in enumerate(_manifest_records(manifest, digest.update)):
+            comparison = comparator.compare(metadata, published=False)
+            for stage, validators in comparison.items():
+                for name, outcome in validators.items():
+                    status_counts[stage][name][outcome["status"]] += 1
+                for left, right in pairs:
+                    key = f"{validators[left]['status']}/{validators[right]['status']}"
+                    pairwise_counts[stage][f"{left}/{right}"][key] += 1
+            diagnostics.write(
+                json.dumps(
+                    {
+                        "index": index,
+                        "id": metadata.get("id"),
+                        "path": metadata.get("path"),
+                        "schemaVersion": metadata.get("schemaVersion"),
+                        "comparison": comparison,
+                    },
+                    separators=(",", ":"),
+                )
+                + "\n"
+            )
+            total += 1
+
+    identity = {"path": str(manifest), "sha256": digest.hexdigest()}
+    summary = {
+        "manifest": identity,
+        "total": total,
+        "provenance": provenance,
+        "counts": status_counts,
+        "pairwise_counts": pairwise_counts,
+    }
+    (output / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    lines = [
+        "# Asset metadata comparison\n\n",
+        f"Compared {total} records. The manifest SHA-256 is `{identity['sha256']}`.\n\n",
+        "[Summary data and provenance](summary.json) · "
+        "[Diagnostics by manifest index](diagnostics.jsonl)\n\n",
+        "Raw validation checks the metadata as supplied after removing `@context`. "
+        "For normalized validation, the original Asset model serializes each "
+        "raw record it accepts, then all five validators check the resulting JSON. "
+        "Asset upgrades are unsupported, so every validator skips the migrated "
+        "stage. This report covers metadata validation.\n\n",
+    ]
+    for stage, validators in status_counts.items():
+        lines.append(f"## {stage.capitalize()} metadata\n\n")
+        lines.append(
+            gen_header_and_alignment_rows(
+                [
+                    "Validator",
+                    *_STATUSES,
+                    "Only original Pydantic accepts",
+                    "Only this validator accepts",
+                ]
+            )
+        )
+        for name, counts in validators.items():
+            pair = pairwise_counts[stage].get(f"source/{name}")
+            differences = (
+                ("—", "—")
+                if pair is None
+                else (pair["accept/reject"], pair["reject/accept"])
+            )
+            lines.append(gen_row((_LABELS[name], *counts.values(), *differences)))
+        lines.append("\n")
+    (output / "summary.md").write_text("".join(lines), encoding="utf-8")

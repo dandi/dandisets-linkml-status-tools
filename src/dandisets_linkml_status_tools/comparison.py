@@ -1,4 +1,4 @@
-"""Compare the source and candidate validators on Dandiset metadata."""
+"""Compare the source and candidate validators on Dandiset and Asset metadata."""
 
 import json
 from collections.abc import Iterable
@@ -86,13 +86,24 @@ class Comparator:
     """Reuse the same validators across all records in a comparison."""
 
     def __init__(
-        self, direct: Path, pydantic_json: Path, generated: type[BaseModel]
+        self,
+        direct: Path,
+        pydantic_json: Path,
+        generated: type[BaseModel],
+        *,
+        asset: bool = False,
     ) -> None:
-        if models.Dandiset.__module__ == "dandischema.models_linkml":
+        self._source = models.Asset if asset else models.Dandiset
+        if self._source.__module__ == "dandischema.models_linkml":
             raise ValueError(
                 "Install the original dandischema as the source. Pass generated files via --converted-dir."
             )
-        self._published = getattr(models, "PublishedDandiset", models.Dandiset)
+        self._published = (
+            self._source
+            if asset
+            else getattr(models, "PublishedDandiset", self._source)
+        )
+        self._asset = asset
         # Match dandischema.metadata.publish_model_schemata, including its handling of nulls.
         self.original_json = {
             model: jsonschema_validator(
@@ -101,7 +112,7 @@ class Comparator:
                 ),
                 check_format=True,
             )
-            for model in dict.fromkeys((models.Dandiset, self._published))
+            for model in dict.fromkeys((self._source, self._published))
         }
         self._direct, self._pydantic_json = (
             jsonschema_validator(
@@ -116,8 +127,14 @@ class Comparator:
     ) -> dict[Stage, dict[ValidatorName, Outcome]]:
         raw = dict(metadata)
         raw.pop("@context", None)
-        source = self._published if published else models.Dandiset
-        raw_outcomes, _ = self._validate(raw, source)
+        source = self._published if published else self._source
+        raw_outcomes, raw_instance = self._validate(raw, source)
+        if self._asset:
+            return {
+                "raw": raw_outcomes,
+                "migrated": _unavailable("Asset metadata upgrading is unsupported."),
+                "normalized": self._normalize(raw_instance, source),
+            }
         try:
             migrated = migrate(raw, skip_validation=True)
         except Exception as exc:
@@ -130,25 +147,27 @@ class Comparator:
             }
 
         migrated_outcomes, instance = self._validate(migrated, source)
-        if instance is None:
-            normalized_outcomes = _unavailable(
-                "Normalization requires a valid source model instance."
-            )
-        else:
-            try:
-                normalized = instance.model_dump(
-                    mode="json", by_alias=True, exclude_none=True
-                )
-            except Exception as exc:
-                normalized_outcomes = _unavailable("Normalization failed.")
-                normalized_outcomes["source"] = _error(exc, "Normalization")
-            else:
-                normalized_outcomes, _ = self._validate(normalized, source)
         return {
             "raw": raw_outcomes,
             "migrated": migrated_outcomes,
-            "normalized": normalized_outcomes,
+            "normalized": self._normalize(instance, source),
         }
+
+    def _normalize(
+        self, instance: BaseModel | None, source: type[BaseModel]
+    ) -> dict[ValidatorName, Outcome]:
+        if instance is None:
+            return _unavailable("Normalization requires a valid source model instance.")
+        try:
+            normalized = instance.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            )
+        except Exception as exc:
+            outcomes = _unavailable("Normalization failed.")
+            outcomes["source"] = _error(exc, "Normalization")
+            return outcomes
+        outcomes, _ = self._validate(normalized, source)
+        return outcomes
 
     def _validate(
         self, metadata: dict, source: type[BaseModel]

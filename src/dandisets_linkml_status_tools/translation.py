@@ -1,4 +1,4 @@
-"""Run a live comparison or replay a saved Dandiset report."""
+"""Compare live or saved Dandisets, or compare Assets from a local manifest."""
 
 import json
 import logging
@@ -99,15 +99,25 @@ def run_translation(
     all_versions: bool,
     replay: Path | None,
     converted_dir: Path,
+    *,
+    asset_manifest: Path | None = None,
 ) -> None:
-    for source in (replay, converted_dir):
-        if source and source.resolve().is_relative_to(output.resolve()):
+    if output.is_symlink():
+        raise ValueError("Choose an output directory that is not a symbolic link.")
+    destination = output.resolve()
+    for source in (replay, converted_dir, asset_manifest):
+        # Preserve an input symlink inside the report directory, too.
+        if source and (
+            source.resolve().is_relative_to(destination)
+            or (source.parent.resolve() / source.name).is_relative_to(destination)
+        ):
             raise ValueError("Choose an output directory separate from the input.")
 
     package = converted_dir / "dandischema"
     schema = package / "models.yaml"
-    direct = package / "models_linkml/dandiset.json"
-    pydantic_json = package / "models_pydantic/dandiset.json"
+    filename = "asset.json" if asset_manifest else "dandiset.json"
+    direct = package / "models_linkml" / filename
+    pydantic_json = package / "models_pydantic" / filename
     for path in (schema, direct):
         if (
             yaml.safe_load(path.read_text(encoding="utf-8"))["version"]
@@ -122,7 +132,12 @@ def run_translation(
     generated = run_path(str(package / "models_linkml.py"))
     if generated["version"] != DANDI_SCHEMA_VERSION:
         raise ValueError("Generated Pydantic model does not match the source schema")
-    comparator = Comparator(direct, pydantic_json, generated["Dandiset"])
+    comparator = Comparator(
+        direct,
+        pydantic_json,
+        generated["Asset" if asset_manifest else "Dandiset"],
+        asset=asset_manifest is not None,
+    )
 
     provenance = dict(
         schema_version=DANDI_SCHEMA_VERSION,
@@ -130,7 +145,11 @@ def run_translation(
         linkml=version("linkml"),
         pydantic=version("pydantic"),
         jsonschema=version("jsonschema"),
-        metadata="saved" if replay else instance,
+        metadata="asset_manifest"
+        if asset_manifest
+        else "saved"
+        if replay
+        else instance,
     )
     if (converted_dir / ".git").exists():
         provenance["commit"] = check_output(
@@ -141,6 +160,18 @@ def run_translation(
         revision = json.loads(source_url).get("vcs_info", {}).get("commit_id")
         if revision:
             provenance["source_commit"] = revision
+
+    if asset_manifest:
+        from .assets import write_asset_report
+
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output.parent) as temp:
+            staging = Path(temp)
+            write_asset_report(staging, asset_manifest, comparator, provenance)
+            if output.exists():
+                rmtree(output)
+            staging.rename(output)
+        return
 
     records = (
         saved_records(replay)

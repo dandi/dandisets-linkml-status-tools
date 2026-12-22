@@ -68,14 +68,13 @@ def linkml_translation(
         bool, typer.Option("--include-unpublished", "-u")
     ] = False,
     dandi_instance: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--dandi-instance",
             "-i",
-            help="The DANDI server instance from which the dandiset metadata are "
-            "downloaded",
+            help="Download Dandiset metadata from this server (default: dandi).",
         ),
-    ] = "dandi",
+    ] = None,
     converted_dir: Annotated[
         Path,
         typer.Option(
@@ -92,12 +91,36 @@ def linkml_translation(
             help="Read every saved ID/version/metadata.yaml under this directory.",
         ),
     ] = None,
+    asset_manifest: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="Compare Asset metadata from a local assets.jsonld file.",
+        ),
+    ] = None,
     all_versions: Annotated[
         bool, typer.Option(help="Fetch every published version in addition to drafts.")
     ] = False,
 ):
-    """Compare Dandiset metadata with trusted generated artifacts from dandi/dandi-schema."""
+    """Compare Dandiset or Asset metadata with trusted generated artifacts from dandi/dandi-schema."""
     from dandisets_linkml_status_tools.translation import run_translation
+
+    if asset_manifest:
+        if replay or include_unpublished or all_versions or dandi_instance is not None:
+            raise typer.BadParameter(
+                "Use --asset-manifest without replay or live selection options."
+            )
+        run_translation(
+            config["output_dir_path"] / "linkml_translation" / "assets",
+            "dandi",
+            False,
+            False,
+            None,
+            converted_dir,
+            asset_manifest=asset_manifest,
+        )
+        return
 
     if replay and (include_unpublished or all_versions):
         raise typer.BadParameter(
@@ -105,6 +128,8 @@ def linkml_translation(
         )
     from urllib.parse import quote
 
+    if dandi_instance is None:
+        dandi_instance = "dandi"
     if dandi_instance.startswith(("https://", "http://")):
         directory = quote(dandi_instance, safe="")
     elif (

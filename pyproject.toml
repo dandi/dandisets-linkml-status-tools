@@ -25,6 +25,7 @@ dependencies = [
   "dandi~=0.63",
   "dandischema>=0.10.2",
   "eval-type-backport>=0.2.0",
+  "ijson>=3.6",
   "jsondiff",
   "jsonschema[format]",
   "linkml>=1.12,<2",

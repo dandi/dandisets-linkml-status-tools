@@ -71,6 +71,28 @@ Each version retains `metadata.json` and `metadata.yaml`.
 A single `comparison.json` replaces the separate Pydantic and LinkML error files.
 It records acceptance, rejection, execution errors and skipped checks for every stage.
 
+## Compare Asset metadata from a manifest
+
+Use the same installation and converted checkout as above.
+Choose a revision of a [dandi-validations Dandiset repository](https://github.com/dandi-validations/dandi-validations#dandiset-repositories) and make sure the contents of `sourcedata/assets.jsonld` are available locally.
+The command streams the JSON array without downloading Asset files.
+
+```bash
+dandisets-report-tools -o reports/000006 linkml-translation \
+  --converted-dir ../converted \
+  --asset-manifest ../000006/sourcedata/assets.jsonld
+```
+
+Each run replaces `linkml_translation/assets/` under the selected output root.
+Use a separate root per manifest.
+The summary records the manifest SHA-256 so metadata edits are detectable even when file digests stay the same.
+Use the zero-based index in `diagnostics.jsonl` to find each record in that snapshot.
+
+All five validators check the raw metadata without `@context`.
+Only records accepted by the original Asset model can be normalized.
+Asset upgrades are unsupported, so migrated checks are marked as skipped.
+These comparisons do not validate file contents or decide whether a Dandiset can be published.
+
 ## License
 
 
