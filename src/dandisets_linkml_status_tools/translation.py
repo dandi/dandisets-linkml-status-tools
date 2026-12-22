@@ -137,7 +137,8 @@ def run_translation(
             for key, path in artifacts.items()
         ):
             raise ValueError(
-                "Conversion files changed during the comparison. Retry with a fixed checkout."
+                "Conversion files changed during the comparison. "
+                "Run it again without updating the checkout."
             )
 
     for path in (schema, direct):

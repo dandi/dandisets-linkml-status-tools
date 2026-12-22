@@ -72,7 +72,7 @@ def linkml_translation(
         typer.Option(
             "--dandi-instance",
             "-i",
-            help="Download Dandiset metadata from this server (default: dandi).",
+            help="Download metadata from this DANDI instance. Defaults to dandi.",
         ),
     ] = None,
     converted_dir: Annotated[
@@ -93,21 +93,23 @@ def linkml_translation(
     ] = None,
     simulate_publication: Annotated[
         bool,
-        typer.Option(help="Simulate publication on copies of saved DANDI drafts."),
+        typer.Option(
+            help="Check copies of saved drafts before and after adding publication fields."
+        ),
     ] = False,
     asset_manifest: Annotated[
         Path | None,
         typer.Option(
             exists=True,
             dir_okay=False,
-            help="Compare Asset metadata from a local assets.jsonld file.",
+            help="Read metadata from a local assets.jsonld file without downloading the Assets.",
         ),
     ] = None,
     all_versions: Annotated[
         bool, typer.Option(help="Fetch every published version in addition to drafts.")
     ] = False,
 ):
-    """Compare Dandiset or Asset metadata with trusted generated artifacts from dandi/dandi-schema."""
+    """Compare DANDI and LinkML validation results for Dandisets or Assets."""
     from dandisets_linkml_status_tools.translation import run_translation
 
     if simulate_publication and not (asset_manifest or replay):
@@ -117,7 +119,8 @@ def linkml_translation(
     if asset_manifest:
         if replay or include_unpublished or all_versions or dandi_instance is not None:
             raise typer.BadParameter(
-                "Use --asset-manifest without replay or live selection options."
+                "Use --asset-manifest without replay or Dandiset selection options. "
+                "Omit --replay, --include-unpublished, --all-versions and --dandi-instance."
             )
         run_translation(
             config["output_dir_path"] / "linkml_translation" / "assets",

@@ -6,11 +6,13 @@
 
 ## Compare Dandiset validators
 
-The `linkml-translation` command compares the original and generated Pydantic models and three JSON Schemas.
-The dashboard tests LinkML through its generated schemas and Python model.
-It reads the converted files from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
-It also generates OWL and SHACL from that LinkML schema.
-A failed OWL or SHACL export appears in the report and leaves the validation results available.
+Use `linkml-translation` to find Dandiset versions that pass validation in DANDI but fail after conversion to LinkML, or vice versa.
+The command checks each version against DANDI’s original Pydantic model and its JSON Schema.
+It then checks the same metadata against the Python model and two JSON Schemas generated from LinkML.
+
+The command reads the conversion from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
+It also generates OWL and SHACL from the LinkML schema.
+If either export fails, the report shows the error alongside the validation results.
 
 ### Run against the archive
 
@@ -51,37 +53,50 @@ Keep the input and output directories separate.
 
 Open `linkml_translation/dandi/summary.md` under the output root.
 The default root is `reports`.
-The dashboard pairs each candidate with the original Pydantic model on the same inputs.
+Start with **Migrated metadata** to compare the validators on the current DANDI schema.
+Use the other stages to investigate why a particular record passed or failed.
 
-- **Raw** uses the archived fields without `@context`.
-- **Migrated** applies `dandischema.metadata.migrate` with initial validation disabled.
-- **Normalized** uses only migrated records accepted by the original Pydantic model.
-  It serializes them with field aliases and omits nulls.
+- **Migrated** shows how the validators handle records after the tools update them to the current schema.
+  The tools call `dandischema.metadata.migrate` with initial validation disabled.
+- **Raw** shows how the validators handle the archived fields after the command removes `@context`.
+- **Normalized** shows how they handle the JSON that the original Pydantic model writes.
+  The model uses field aliases and omits nulls.
+  This stage skips migrated records that the original model rejects.
 
-The original JSON Schema uses DANDI’s publication settings for the original Pydantic model.
-The other two come from `models_linkml/dandiset.json` (directly from LinkML) and `models_pydantic/dandiset.json` (through the generated Pydantic model).
-All three use the same JSON Schema validator settings with format checking enabled.
-Each file retains its declared draft and constraints.
-For each stage, the dashboard shows how often each pair of JSON Schemas disagrees and which schema accepts the record.
-It links to the records behind those counts and reports skips and errors separately.
-A disagreement shows where to investigate.
-It does not establish which validator is correct.
+At each stage, the first table compares the three JSON Schemas in pairs.
+DANDI exports the original model’s JSON Schema using its usual publication settings.
+LinkML generates `models_linkml/dandiset.json` directly.
+The alternative route generates a Pydantic model first, then exports its JSON Schema to `models_pydantic/dandiset.json`.
+The validator applies the same format checks to all three files and respects the JSON Schema draft and constraints each file declares.
 
-The report includes `summary.json` with counts for each validator and JSON Schema pair, package versions and Git revisions when available.
-Each version retains `metadata.json` and `metadata.yaml`.
-A single `comparison.json` replaces the separate Pydantic and LinkML error files.
-It records acceptance, rejection, execution errors and skipped checks for every stage.
+Follow a count in **Disagreements** to see which schema accepted each version.
+Open **Comparison** to read the errors and check how the original Pydantic model handled the same record.
+The counts alone cannot tell you which validator applied the intended rule.
+The remaining tables compare each validator with the original Pydantic model.
 
-The summary’s provenance records the JSON Schema format checks and draft selection settings and the SHA-256 digests of the conversion files.
-The metadata digest hashes one compact JSON array per version, followed by a newline.
-Each array contains the Dandiset identifier, version and raw metadata without `@context`.
-Versions and object keys are sorted, so input order and YAML formatting do not affect the digest.
+Each version’s directory contains the saved metadata in `metadata.json` and `metadata.yaml`.
+The `comparison.json` file replaces the separate Pydantic and LinkML error files.
+It records which validators accepted or rejected the version at each stage and which checks failed to run or were skipped.
+
+### Compare two runs
+
+Check `provenance.metadata_sha256` in both `summary.json` files.
+If the values differ, replay the same saved metadata against both conversions before attributing a change to the schema.
+The summary lists counts for each validator and each pair of JSON Schemas.
+Under `provenance`, you can check which package versions and conversion files the run used.
+It includes SHA-256 checksums for those files, the settings for format checks and JSON Schema draft selection, and Git revisions when available.
+
+To reproduce the metadata checksum, sort the records by Dandiset identifier and version.
+For each record, write a compact JSON array containing the identifier, version and raw metadata without `@context`.
+Sort object keys and append a newline after each array.
+The command computes the SHA-256 checksum of the resulting bytes, so neither the input order nor YAML formatting affects it.
 
 ## Compare Asset metadata from a manifest
 
-Use the same installation and converted checkout as above.
-Choose a revision of a [dandi-validations Dandiset repository](https://github.com/dandi-validations/dandi-validations#dandiset-repositories) and make sure the contents of `sourcedata/assets.jsonld` are available locally.
-The command streams the JSON array without downloading Asset files.
+To check individual Assets, use the same installation and conversion as above.
+Choose a revision of a [dandi-validations Dandiset repository](https://github.com/dandi-validations/dandi-validations#dandiset-repositories) and retrieve its `sourcedata/assets.jsonld` file.
+This manifest lists the metadata for each Asset.
+The command reads one record at a time without downloading the Asset files.
 
 ```bash
 dandisets-report-tools -o reports/000006 linkml-translation \
@@ -89,20 +104,21 @@ dandisets-report-tools -o reports/000006 linkml-translation \
   --asset-manifest ../000006/sourcedata/assets.jsonld
 ```
 
-Each run replaces `linkml_translation/assets/` under the selected output root.
-Use a separate root per manifest.
-The summary records the manifest SHA-256 so metadata edits are detectable even when file digests stay the same.
-Use the zero-based index in `diagnostics.jsonl` to find each record in that snapshot.
+Open `reports/000006/linkml_translation/assets/summary.md` for this example.
+Choose a different `-o` directory for each manifest because each run replaces the previous Asset report in that directory.
+The summary gives the SHA-256 checksum of the manifest itself, so you can detect metadata changes even when the Asset files stay the same.
+In `diagnostics.jsonl`, `index` gives the record’s position in that manifest, starting at zero.
 
 All five validators check the raw metadata without `@context`.
-Only records accepted by the original Asset model can be normalized.
-Asset upgrades are unsupported, so migrated checks are marked as skipped.
-These comparisons do not validate file contents or decide whether a Dandiset can be published.
+They then check the JSON that the original Asset model produces for records it accepts.
+The report marks migration as skipped because the tools cannot migrate Asset metadata.
+The checks cover metadata only.
+They cannot verify file contents or determine whether the Archive would publish a Dandiset.
 
 ## Simulate publication on saved drafts
 
-Add `--simulate-publication` to a local Dandiset replay or a draft Asset manifest run.
-Use a separate output directory so you can compare the reports.
+Run `--replay` or `--asset-manifest` with `--simulate-publication` to see whether the validators still disagree after the tools add publication fields.
+Use a separate output directory to keep the previous report.
 
 ```bash
 dandisets-report-tools -o simulation linkml-translation \
@@ -110,20 +126,27 @@ dandisets-report-tools -o simulation linkml-translation \
   --replay ../dandisets-linkml-status/reports/linkml_translation/dandi
 ```
 
-Read **Simulated publication** in `summary.md` to see whether preparation changes which validators disagree with Original Pydantic.
-A resolved disagreement can mean both validators rejected the record.
-Open `lists/publication.md` to see each draft’s decisions before and after preparation.
-The `publication` entry in each Dandiset’s `comparison.json` or each Asset’s `diagnostics.jsonl` row contains the validation errors.
+Open `summary.md` and find **Simulated publication**.
+Each row compares one validator with **Original Pydantic**.
+**Resolved** counts records where the validators disagreed before the simulation and now agree, even if both reject the record.
+**Introduced** counts new disagreements.
+Read both columns because the totals can change very little even when different records fail.
 
-The simulation follows the [Archive’s publication checks](https://github.com/dandi/dandi-archive/blob/4d702e9034d7a6125c938bfe5b134e8ff7fcfd56/dandiapi/api/services/metadata/__init__.py#L119-L158) using copies of saved metadata.
-It supplies a fixed publication activity and date (`2021-01-01T00:00:00Z`).
+For Dandisets, open `lists/publication.md` to compare decisions before and after the simulation.
+For Assets, find the record by its index in `diagnostics.jsonl`.
+Look under `publication` in the draft’s `comparison.json` file or the Asset’s row in `diagnostics.jsonl` to read any validation errors.
 
-- For migrated Dandiset drafts, it supplies a release ID and URL using `0.210101.0000` and a placeholder DOI.
-  It replaces the Asset summary with two values indicating whether the saved file and byte totals are positive.
-  Missing or invalid totals cause a skip.
-  Actual releases stay outside this comparison.
-- For raw Assets, it skips records with a publication date.
-  Use a known draft manifest because an undated record alone cannot establish draft status.
+The command approximates [how the Archive prepares a release](https://github.com/dandi/dandi-archive/blob/4d702e9034d7a6125c938bfe5b134e8ff7fcfd56/dandiapi/api/services/metadata/__init__.py#L119-L158).
+It adds a fixed publication activity and date (`2021-01-01T00:00:00Z`) to copies of the saved records.
+
+- **Dandisets.** The simulation uses migrated drafts and excludes published versions.
+  It uses `0.210101.0000` in the release ID and URL and supplies a placeholder DOI.
+  It replaces the Asset summary with two counts, one for files and one for bytes.
+  Each count is 1 if the saved total is positive and 0 if the total is zero.
+  The simulation skips a draft if either total is missing or invalid.
+- **Assets.** Use a manifest from a draft Dandiset.
+  The simulation skips raw records that already have a publication date.
+  A missing date alone cannot tell you whether the Asset belongs to a draft.
 
 The simulation has no access to the Archive database or separately stored release notes.
 It cannot determine whether the Archive would publish a draft.

@@ -109,14 +109,20 @@ def write_asset_report(
     )
     lines = [
         "# Asset metadata comparison\n\n",
-        f"Compared {total} records. The manifest SHA-256 is `{identity['sha256']}`.\n\n",
-        "[Summary data and provenance](summary.json) · "
-        "[Diagnostics by manifest index](diagnostics.jsonl)\n\n",
-        "Raw validation checks the metadata as supplied after removing `@context`. "
-        "For normalized validation, the original Asset model serializes each "
-        "raw record it accepts, then all five validators check the resulting JSON. "
-        "Asset upgrades are unsupported, so every validator skips the migrated "
-        "stage. This report covers metadata validation.\n\n",
+        f"Records in this manifest · {total}\n\n",
+        "The validators check Asset metadata without inspecting file contents. "
+        "Start with **Raw metadata**. The tools remove `@context` and send the "
+        "same record to all five validators.\n\n",
+        "The last two columns compare each validator with **Original Pydantic**. "
+        "For example, **Only this validator accepts** counts records that the "
+        "validator in that row accepted and the original Asset model rejected.\n\n",
+        "The tools cannot migrate Asset metadata, so all validators skip "
+        "**Migrated metadata**. For **Normalized metadata**, they check the JSON "
+        "that the original Asset model writes for each raw record it accepts.\n\n",
+        "Open [results for individual Assets](diagnostics.jsonl) to read the errors. "
+        "The `index` gives the record’s position in the manifest, starting at zero. "
+        "[Download the counts and details of this run](summary.json).\n\n",
+        f"The manifest’s SHA-256 checksum is `{identity['sha256']}`.\n\n",
     ]
     for stage, validators in status_counts.items():
         lines.append(f"## {stage.capitalize()} metadata\n\n")
@@ -125,7 +131,7 @@ def write_asset_report(
                 [
                     "Validator",
                     *_STATUSES,
-                    "Only original Pydantic accepts",
+                    "Only Original Pydantic accepts",
                     "Only this validator accepts",
                 ]
             )

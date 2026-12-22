@@ -140,12 +140,12 @@ class Comparator:
         report: dict[Stage, dict[ValidatorName, Outcome]] = {"raw": raw_outcomes}
         if self._asset:
             report["migrated"] = _unavailable(
-                "Asset metadata upgrading is unsupported."
+                "The tools cannot migrate Asset metadata."
             )
             report["normalized"] = self._normalize(raw_instance, source)
             if self.simulate_publication:
                 report["publication"] = (
-                    _unavailable("Asset already has a publication date.")
+                    _unavailable("This Asset already has a publication date.")
                     if raw.get("datePublished") is not None
                     else self._simulate(raw)
                 )
@@ -178,7 +178,9 @@ class Comparator:
         self, instance: BaseModel | None, source: type[BaseModel]
     ) -> dict[ValidatorName, Outcome]:
         if instance is None:
-            return _unavailable("Normalization requires a valid source model instance.")
+            return _unavailable(
+                "Only records that the original Pydantic model accepts can be normalized."
+            )
         try:
             normalized = instance.model_dump(
                 mode="json", by_alias=True, exclude_none=True

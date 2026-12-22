@@ -26,8 +26,9 @@ Python >= 3.10.
 The Typer app exposes these commands (see `src/dandisets_linkml_status_tools/cli/__init__.py`):
 
 - `linkml-translation` — compares raw, migrated and normalized Dandiset metadata from the archive or a saved report.
-  With `--asset-manifest`, it compares raw and normalized Asset metadata from a local `sourcedata/assets.jsonld` and skips migration.
-  Add `--simulate-publication` to a replay or draft Asset manifest run to compare saved drafts with copies prepared for publication.
+  Use `--asset-manifest` to check raw and normalized Asset metadata in a local `sourcedata/assets.jsonld` file.
+  The tools cannot migrate Asset metadata, so they skip that stage.
+  With `--replay` or a draft `--asset-manifest`, add `--simulate-publication` to compare results before and after adding publication fields to copies of the records.
   See README.md for conversion and replay options.
 - `manifests <manifest_path>` — walks a local `dandiset/<id>/<version>/` tree containing `dandiset.jsonld` and `assets.jsonld` (e.g. `manifests-migrated-dandischema-0_11_0/`) and writes per-dandiset and per-asset validation reports.
   Uses `Dandiset`/`PublishedDandiset` and `Asset`/`PublishedAsset` depending on whether the version is `draft`.
@@ -62,8 +63,9 @@ Keep this behavior for manifests.
 ## Data conventions
 
 - Report output dir layout: `reports/<subdir>/...`.
-  The `manifests` command writes under `reports/manifests/` (`dandiset_validation_reports.json`, `asset_validation_reports.json`); `linkml-translation` writes under `reports/linkml_translation/<dandi_instance>/` for Dandisets and `reports/linkml_translation/assets/` for a manifest.
-- The Dandiset `summary.md` links the OWL and SHACL representations of the translated schema.
+  The `manifests` command writes `dandiset_validation_reports.json` and `asset_validation_reports.json` under `reports/manifests/`.
+  The `linkml-translation` command writes Dandiset reports under `reports/linkml_translation/<dandi_instance>/` and Asset reports under `reports/linkml_translation/assets/`.
+- The Dandiset report links to the OWL and SHACL versions of the translated schema from `summary.md`.
   If LinkML fails to generate one, the run still succeeds: the summary says "failed to generate" with the error in place of the link, and that file is absent.
 - Mark tests written with AI assistance with `@pytest.mark.ai_generated` (registered in `pyproject.toml`).
 - `create_or_replace_dir` wipes the target directory before writing — assume report subdirectories are ephemeral.
