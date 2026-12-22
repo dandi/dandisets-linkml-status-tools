@@ -102,6 +102,7 @@ def run_translation(
     converted_dir: Path,
     *,
     asset_manifest: Path | None = None,
+    simulate_publication: bool = False,
 ) -> None:
     if output.is_symlink():
         raise ValueError("Choose an output directory that is not a symbolic link.")
@@ -158,6 +159,7 @@ def run_translation(
         pydantic_json,
         generated["Asset" if asset_manifest else "Dandiset"],
         asset=asset_manifest is not None,
+        simulate_publication=simulate_publication,
     )
 
     provenance = dict(
@@ -175,6 +177,8 @@ def run_translation(
         jsonschema_draft="declared draft or installed default",
         **fingerprints,
     )
+    if simulate_publication:
+        provenance["publication_simulation"] = "DANDI, fixed publication fields, v1"
     if (converted_dir / ".git").exists():
         provenance["commit"] = check_output(
             ["git", "rev-parse", "HEAD"], cwd=converted_dir, text=True
@@ -225,7 +229,9 @@ def run_translation(
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         staging = Path(temp)
-        write_dashboard(staging, cases, provenance)
+        write_dashboard(
+            staging, cases, provenance, simulate_publication=simulate_publication
+        )
         copyfile(schema, staging / schema.name)
         copyfile(direct, staging / direct.name)
         exported_path = staging / "dandiset-pydantic.json"

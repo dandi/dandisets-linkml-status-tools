@@ -9,6 +9,7 @@ from pathlib import Path
 import ijson
 
 from .comparison import VALIDATORS, Comparator
+from .publication import count_changes, describe
 from .tools.md import gen_header_and_alignment_rows, gen_row
 
 _CHUNK_SIZE = 64 * 1024
@@ -64,11 +65,15 @@ def write_asset_report(
         stage: {f"{left}/{right}": Counter() for left, right in pairs}
         for stage in stages
     }
+    changes = {name: Counter() for name in VALIDATORS if name != "source"}
     total = 0
     with (output / "diagnostics.jsonl").open("w", encoding="utf-8") as diagnostics:
         for index, metadata in enumerate(_manifest_records(manifest, digest.update)):
             comparison = comparator.compare(metadata, published=False)
-            for stage, validators in comparison.items():
+            if comparator.simulate_publication:
+                count_changes(changes, comparison["raw"], comparison["publication"])
+            for stage in stages:
+                validators = comparison[stage]
                 for name, outcome in validators.items():
                     status_counts[stage][name][outcome["status"]] += 1
                 for left, right in pairs:
@@ -97,6 +102,8 @@ def write_asset_report(
         "counts": status_counts,
         "pairwise_counts": pairwise_counts,
     }
+    if comparator.simulate_publication:
+        summary["publication"] = changes
     (output / "summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
@@ -132,4 +139,6 @@ def write_asset_report(
             )
             lines.append(gen_row((_LABELS[name], *counts.values(), *differences)))
         lines.append("\n")
+    if comparator.simulate_publication:
+        lines.append(describe(changes, _LABELS, asset=True))
     (output / "summary.md").write_text("".join(lines), encoding="utf-8")

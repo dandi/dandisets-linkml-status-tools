@@ -229,3 +229,60 @@ def test_live_records(mocker, all_versions):
         ["0.2", "0.1", "draft"] if all_versions else ["0.2", "draft"]
     )
     assert all(r["metadata"] == {"version": r["version"]} for r in records)
+
+
+def test_publication_is_only_available_on_saved_inputs(converted):
+    result = runner.invoke(
+        app,
+        [
+            "linkml-translation",
+            "--converted-dir",
+            str(converted.parent),
+            "--simulate-publication",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "with --replay or --asset-manifest" in result.output
+
+
+def test_publication_diagnostic_keeps_ordinary_comparisons(tmp_path, converted):
+    archive = tmp_path / "archive"
+    metadata = {
+        "schemaVersion": DANDI_SCHEMA_VERSION,
+        "identifier": "DANDI:000001",
+        "name": "Sample",
+        "assetsSummary": {"numberOfFiles": 2, "numberOfBytes": 42},
+    }
+    for version in ("draft", "0.210101.0001"):
+        directory = archive / "000001" / version
+        directory.mkdir(parents=True)
+        (directory / "metadata.yaml").write_text(json.dumps(metadata))
+    args = [
+        "-o",
+        str(tmp_path),
+        "linkml-translation",
+        "--converted-dir",
+        str(converted.parent),
+        "--replay",
+        str(archive),
+    ]
+    output = tmp_path / "linkml_translation/dandi"
+    draft = output / "000001/draft"
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.exception
+    original = json.loads((draft / "comparison.json").read_text())["comparison"]
+    assert "publication" not in original
+    result = runner.invoke(app, [*args, "--simulate-publication"])
+    assert result.exit_code == 0, result.exception
+    comparison = json.loads((draft / "comparison.json").read_text())["comparison"]
+    prepared = comparison.pop("publication")
+    assert comparison == original
+    assert prepared["direct"]["status"] == "accept"
+    assert json.loads((draft / "metadata.json").read_text()) == metadata
+    release = output / "000001/0.210101.0001/comparison.json"
+    assert "publication" not in json.loads(release.read_text())["comparison"]
+    summary = json.loads((output / "summary.json").read_text())
+    assert sum(summary["publication"]["direct"].values()) == 1
+    assert (
+        "000001/draft/comparison.json" in (output / "lists/publication.md").read_text()
+    )

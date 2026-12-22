@@ -27,6 +27,7 @@ The Typer app exposes these commands (see `src/dandisets_linkml_status_tools/cli
 
 - `linkml-translation` — compares raw, migrated and normalized Dandiset metadata from the archive or a saved report.
   With `--asset-manifest`, it compares raw and normalized Asset metadata from a local `sourcedata/assets.jsonld` and skips migration.
+  Add `--simulate-publication` to a replay or draft Asset manifest run to compare saved drafts with copies prepared for publication.
   See README.md for conversion and replay options.
 - `manifests <manifest_path>` — walks a local `dandiset/<id>/<version>/` tree containing `dandiset.jsonld` and `assets.jsonld` (e.g. `manifests-migrated-dandischema-0_11_0/`) and writes per-dandiset and per-asset validation reports.
   Uses `Dandiset`/`PublishedDandiset` and `Asset`/`PublishedAsset` depending on whether the version is `draft`.

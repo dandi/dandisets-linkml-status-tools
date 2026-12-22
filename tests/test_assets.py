@@ -190,3 +190,29 @@ def test_asset_report_keeps_previous_run_if_schema_changes(asset_run, monkeypatc
     assert isinstance(result.exception, ValueError)
     assert "Conversion files changed" in str(result.exception)
     assert previous.read_text() == "previous"
+
+
+def test_simulation_uses_raw_assets_and_skips_existing_publications(asset_run):
+    manifest, output, command = asset_run
+    record = {"id": "one", "path": "one.nwb", "count": 1, "schemaVersion": "0.4.4"}
+    manifest.write_text(
+        json.dumps([record, dict(record, datePublished="2021-01-01T00:00:00Z")])
+    )
+    original = manifest.read_bytes()
+    result = CliRunner().invoke(app, [*command, "--simulate-publication"])
+    assert result.exit_code == 0, result.exception
+    assert manifest.read_bytes() == original
+    first, second = [
+        json.loads(line)["comparison"]
+        for line in (output / "diagnostics.jsonl").read_text().splitlines()
+    ]
+    assert first["raw"]["source"]["status"] == "accept"
+    assert first["migrated"]["source"]["status"] == "skip"
+    assert first["publication"]["direct"]["status"] != "skip"
+    assert all(x["status"] == "skip" for x in second["publication"].values())
+    assert (
+        json.loads((output / "summary.json").read_text())["publication"]["direct"][
+            "skip"
+        ]
+        == 1
+    )

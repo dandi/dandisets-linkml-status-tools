@@ -11,12 +11,13 @@ from dandischema.utils import TransitionalGenerateJsonSchema
 from jsonschema.protocols import Validator
 from pydantic import BaseModel, ValidationError
 
+from .publication import prepare
 from .tools.jsonschema import jsonschema_validator
 
 ValidatorName = Literal[
     "source", "original_json", "direct", "pydantic_json", "generated"
 ]
-Stage = Literal["raw", "migrated", "normalized"]
+Stage = Literal["raw", "migrated", "normalized", "publication"]
 JSONSCHEMA_CHECK_FORMAT = True
 VALIDATORS: tuple[ValidatorName, ...] = (
     "source",
@@ -99,16 +100,16 @@ class Comparator:
         generated: type[BaseModel],
         *,
         asset: bool = False,
+        simulate_publication: bool = False,
     ) -> None:
         self._source = models.Asset if asset else models.Dandiset
         if self._source.__module__ == "dandischema.models_linkml":
             raise ValueError(
                 "Install the original dandischema as the source. Pass generated files via --converted-dir."
             )
-        self._published = (
-            self._source
-            if asset
-            else getattr(models, "PublishedDandiset", self._source)
+        self.simulate_publication = simulate_publication
+        self._published = getattr(
+            models, "PublishedAsset" if asset else "PublishedDandiset", self._source
         )
         self._asset = asset
         # Match dandischema.metadata.publish_model_schemata, including its handling of nulls.
@@ -136,29 +137,42 @@ class Comparator:
         raw = raw_metadata(metadata)
         source = self._published if published else self._source
         raw_outcomes, raw_instance = self._validate(raw, source)
+        report: dict[Stage, dict[ValidatorName, Outcome]] = {"raw": raw_outcomes}
         if self._asset:
-            return {
-                "raw": raw_outcomes,
-                "migrated": _unavailable("Asset metadata upgrading is unsupported."),
-                "normalized": self._normalize(raw_instance, source),
-            }
+            report["migrated"] = _unavailable(
+                "Asset metadata upgrading is unsupported."
+            )
+            report["normalized"] = self._normalize(raw_instance, source)
+            if self.simulate_publication:
+                report["publication"] = (
+                    _unavailable("Asset already has a publication date.")
+                    if raw.get("datePublished") is not None
+                    else self._simulate(raw)
+                )
+            return report
         try:
             migrated = migrate(raw, skip_validation=True)
         except Exception as exc:
             migrated_outcomes = _unavailable("Migration failed.")
             migrated_outcomes["source"] = _error(exc, "Migration")
-            return {
-                "raw": raw_outcomes,
-                "migrated": migrated_outcomes,
-                "normalized": _unavailable("Migration failed."),
-            }
+            report["migrated"] = migrated_outcomes
+            report["normalized"] = _unavailable("Migration failed.")
+            if self.simulate_publication and not published:
+                report["publication"] = _unavailable("Migration failed.")
+            return report
 
-        migrated_outcomes, instance = self._validate(migrated, source)
-        return {
-            "raw": raw_outcomes,
-            "migrated": migrated_outcomes,
-            "normalized": self._normalize(instance, source),
-        }
+        report["migrated"], instance = self._validate(migrated, source)
+        report["normalized"] = self._normalize(instance, source)
+        if self.simulate_publication and not published:
+            report["publication"] = self._simulate(migrated)
+        return report
+
+    def _simulate(self, metadata: dict) -> dict[ValidatorName, Outcome]:
+        try:
+            prepared = prepare(metadata, asset=self._asset)
+        except ValueError as exc:
+            return _unavailable(str(exc))
+        return self._validate(prepared, self._published)[0]
 
     def _normalize(
         self, instance: BaseModel | None, source: type[BaseModel]

@@ -7,6 +7,7 @@
 ## Compare Dandiset validators
 
 The `linkml-translation` command compares the original and generated Pydantic models and three JSON Schemas.
+The dashboard tests LinkML through its generated schemas and Python model.
 It reads the converted files from a local checkout of [linkml-auto-converted](https://github.com/dandi/dandi-schema/tree/linkml-auto-converted).
 It also generates OWL and SHACL from that LinkML schema.
 A failed OWL or SHACL export appears in the report and leaves the validation results available.
@@ -97,6 +98,35 @@ All five validators check the raw metadata without `@context`.
 Only records accepted by the original Asset model can be normalized.
 Asset upgrades are unsupported, so migrated checks are marked as skipped.
 These comparisons do not validate file contents or decide whether a Dandiset can be published.
+
+## Simulate publication on saved drafts
+
+Add `--simulate-publication` to a local Dandiset replay or a draft Asset manifest run.
+Use a separate output directory so you can compare the reports.
+
+```bash
+dandisets-report-tools -o simulation linkml-translation \
+  --converted-dir ../converted --simulate-publication \
+  --replay ../dandisets-linkml-status/reports/linkml_translation/dandi
+```
+
+Read **Simulated publication** in `summary.md` to see whether preparation changes which validators disagree with Original Pydantic.
+A resolved disagreement can mean both validators rejected the record.
+Open `lists/publication.md` to see each draft’s decisions before and after preparation.
+The `publication` entry in each Dandiset’s `comparison.json` or each Asset’s `diagnostics.jsonl` row contains the validation errors.
+
+The simulation follows the [Archive’s publication checks](https://github.com/dandi/dandi-archive/blob/4d702e9034d7a6125c938bfe5b134e8ff7fcfd56/dandiapi/api/services/metadata/__init__.py#L119-L158) using copies of saved metadata.
+It supplies a fixed publication activity and date (`2021-01-01T00:00:00Z`).
+
+- For migrated Dandiset drafts, it supplies a release ID and URL using `0.210101.0000` and a placeholder DOI.
+  It replaces the Asset summary with two values indicating whether the saved file and byte totals are positive.
+  Missing or invalid totals cause a skip.
+  Actual releases stay outside this comparison.
+- For raw Assets, it skips records with a publication date.
+  Use a known draft manifest because an undated record alone cannot establish draft status.
+
+The simulation has no access to the Archive database or separately stored release notes.
+It cannot determine whether the Archive would publish a draft.
 
 ## License
 

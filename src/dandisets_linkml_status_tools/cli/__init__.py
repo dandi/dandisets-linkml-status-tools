@@ -91,6 +91,10 @@ def linkml_translation(
             help="Read every saved ID/version/metadata.yaml under this directory.",
         ),
     ] = None,
+    simulate_publication: Annotated[
+        bool,
+        typer.Option(help="Simulate publication on copies of saved DANDI drafts."),
+    ] = False,
     asset_manifest: Annotated[
         Path | None,
         typer.Option(
@@ -106,6 +110,10 @@ def linkml_translation(
     """Compare Dandiset or Asset metadata with trusted generated artifacts from dandi/dandi-schema."""
     from dandisets_linkml_status_tools.translation import run_translation
 
+    if simulate_publication and not (asset_manifest or replay):
+        raise typer.BadParameter(
+            "Use --simulate-publication with --replay or --asset-manifest."
+        )
     if asset_manifest:
         if replay or include_unpublished or all_versions or dandi_instance is not None:
             raise typer.BadParameter(
@@ -119,6 +127,7 @@ def linkml_translation(
             None,
             converted_dir,
             asset_manifest=asset_manifest,
+            simulate_publication=simulate_publication,
         )
         return
 
@@ -147,6 +156,7 @@ def linkml_translation(
         all_versions,
         replay,
         converted_dir,
+        simulate_publication=simulate_publication,
     )
 
 

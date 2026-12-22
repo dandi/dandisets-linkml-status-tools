@@ -12,6 +12,7 @@ from dandisets_linkml_status_tools.tools.md import (
     gen_row,
 )
 
+from .publication import count_changes, describe
 from .tools import write_data
 
 _STAGES = {
@@ -107,9 +108,24 @@ def _write_cases(
             ]
         ),
     ]
+    if stage == "publication":
+        lines.insert(
+            2,
+            "Arrows show changes from the migrated draft to the simulated release. "
+            "A single result means the validator returned it both times. "
+            "Archive validation refers to the saved draft.\n\n",
+        )
     for record in records:
         case = _case_path(record).as_posix()
         outcomes = record["comparison"][stage]
+        decisions = []
+        for key in ("source", *_CANDIDATES):
+            result = outcomes[key]["status"]
+            if stage == "publication":
+                before = record["comparison"]["migrated"][key]["status"]
+                if before != result:
+                    result = f"{before} → {result}"
+            decisions.append(result)
         lines.append(
             gen_row(
                 (
@@ -118,8 +134,7 @@ def _write_cases(
                     _cell(str(record["metadata"].get("schemaVersion", ""))),
                     _cell(record["modified"]),
                     _cell(record["status"]),
-                    outcomes["source"]["status"],
-                    *(outcomes[key]["status"] for key in _CANDIDATES),
+                    *decisions,
                     f"[Comparison](../{case}/comparison.json)",
                 )
             )
@@ -140,7 +155,11 @@ def _comparison_table(counts: dict[str, dict[str, int]], validator: str) -> str:
 
 
 def write_dashboard(
-    output: Path, records: Iterable[dict], provenance: dict[str, str]
+    output: Path,
+    records: Iterable[dict],
+    provenance: dict[str, str],
+    *,
+    simulate_publication: bool = False,
 ) -> None:
     """Write the dashboard, raw metadata, and diagnostics to an existing directory."""
     cases = sorted(
@@ -290,6 +309,24 @@ def write_dashboard(
                     "Records accepted only by the original Pydantic model appear first.\n\n"
                 )
 
+    summary = {"provenance": provenance, "counts": counts, "json_schema_pairs": pairs}
+    if simulate_publication:
+        changes = {name: Counter() for name in _CANDIDATES}
+        for record in groups["draft"]:
+            comparison = record["comparison"]
+            count_changes(changes, comparison["migrated"], comparison["publication"])
+        summary["publication"] = changes
+        lines.append(describe(changes, _CANDIDATES, asset=False))
+        if groups["draft"]:
+            link = _write_cases(
+                output,
+                "publication",
+                "Simulated publication · drafts",
+                groups["draft"],
+                "publication",
+            )
+            lines.append(f"[Browse simulated drafts]({link}).\n\n")
+
     if cases:
         link = _write_cases(
             output,
@@ -310,8 +347,5 @@ def write_dashboard(
             f"- **{_cell(key)}** · {_cell(value)}\n"
             for key, value in sorted(provenance.items())
         )
-    _write_json(
-        output / "summary.json",
-        {"provenance": provenance, "counts": counts, "json_schema_pairs": pairs},
-    )
+    _write_json(output / "summary.json", summary)
     (output / "summary.md").write_text("".join(lines), encoding="utf-8")

@@ -173,3 +173,18 @@ def test_json_pairs_count_each_version_once(output: Path) -> None:
         output / "summary.md"
     ).read_text(encoding="utf-8")
     assert not (output / "lists/raw-original_json-direct.md").exists()
+
+
+def test_simulation_shows_changed_decisions_in_context(output: Path) -> None:
+    record = _record("000020", "draft", "accept", "reject")
+    record["comparison"]["publication"] = _record(
+        "000020", "draft", "reject", "accept"
+    )["comparison"]["migrated"]
+    write_dashboard(output, [record], {}, simulate_publication=True)
+
+    report = output / "lists/publication.md"
+    assert "|accept → reject|accept → reject|reject → accept|" in report.read_text(
+        encoding="utf-8"
+    )
+    _check_report_links(report)
+    _check_report_links(output / "summary.md")
