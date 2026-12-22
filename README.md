@@ -61,11 +61,12 @@ The original JSON Schema uses DANDI’s publication settings for the original Py
 The other two come from `models_linkml/dandiset.json` (directly from LinkML) and `models_pydantic/dandiset.json` (through the generated Pydantic model).
 All three use the same JSON Schema validator settings with format checking enabled.
 Each file retains its declared draft and constraints.
-The dashboard links to records where the schemas disagree.
+For each stage, the dashboard shows how often each pair of JSON Schemas disagrees and which schema accepts the record.
+It links to the records behind those counts and reports skips and errors separately.
 A disagreement shows where to investigate.
 It does not establish which validator is correct.
 
-The report includes `summary.json` with counts, package versions and Git revisions when available.
+The report includes `summary.json` with counts for each validator and JSON Schema pair, package versions and Git revisions when available.
 Each version retains `metadata.json` and `metadata.yaml`.
 A single `comparison.json` replaces the separate Pydantic and LinkML error files.
 It records acceptance, rejection, execution errors and skipped checks for every stage.

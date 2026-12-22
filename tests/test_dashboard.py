@@ -81,12 +81,16 @@ def test_dashboard_counts_and_disagreement_links(output: Path) -> None:
         assert f"Accepted only by {validator}" in summary
         assert f"{validator} errors | {validator} skips" in summary
     assert "abc123" in summary
-    assert "Original JSON Schema vs. Direct JSON Schema · 2 disagreements" in summary
+    assert (
+        "|Original JSON Schema|Direct JSON Schema|4|1|1|0|1|"
+        "[2](lists/migrated-original_json-direct.md)|" in summary
+    )
     pairs = (output / "lists/migrated-direct-pydantic_json.md").read_text(
         encoding="utf-8"
     )
     assert "000022" in pairs and "000021" not in pairs
     _check_report_links(output / "summary.md")
+    _check_report_links(output / "lists/migrated-direct-pydantic_json.md")
 
     aggregate = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     assert aggregate["provenance"] == provenance
@@ -136,3 +140,36 @@ def test_all_cases_include_agreements(output: Path) -> None:
     assert "../000001/draft/comparison.json" in listing.read_text()
     _check_report_links(listing)
     assert not (output / "lists/migrated-direct.md").exists()
+
+
+def test_json_pairs_count_each_version_once(output: Path) -> None:
+    records = [_record(str(i), "draft") for i in range(5)]
+    for record, (a, b) in zip(
+        records,
+        [
+            ("accept", "reject"),
+            ("accept", "accept"),
+            ("skip", "skip"),
+            ("skip", "error"),
+            ("reject", "skip"),
+        ],
+        strict=True,
+    ):
+        results = record["comparison"]["migrated"]
+        results["direct"]["status"] = a
+        results["pydantic_json"]["status"] = b
+    write_dashboard(output, records, {})
+    pairs = json.loads((output / "summary.json").read_text())["json_schema_pairs"]
+    assert {
+        "a": "direct",
+        "b": "pydantic_json",
+        "compared": 2,
+        "only_a": 1,
+        "only_b": 0,
+        "skipped": 2,
+        "errors": 1,
+    } in pairs["migrated"]
+    assert "|Original JSON Schema|Direct JSON Schema|5|0|0|0|0|0|" in (
+        output / "summary.md"
+    ).read_text(encoding="utf-8")
+    assert not (output / "lists/raw-original_json-direct.md").exists()

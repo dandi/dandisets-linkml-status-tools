@@ -171,8 +171,7 @@ def write_dashboard(
         }
         for stage in _STAGES
     }
-    _write_json(output / "summary.json", {"provenance": provenance, "counts": counts})
-
+    pairs: dict[str, list[dict]] = {}
     (output / "lists").mkdir(exist_ok=True)
     lines = [
         "# Dandiset validation dashboard\n\n",
@@ -195,20 +194,53 @@ def write_dashboard(
         "An unavailable comparison means at least one check failed to run or was "
         "skipped. Original Pydantic errors include migration and normalization "
         "failures. See the [full list](#all-dandiset-versions) for details.\n\n",
+        "The JSON Schema tables count each version once per pair. A version "
+        "counts as compared when both schemas return an acceptance or rejection. "
+        "An error in either check counts under Errors, including when the other "
+        "check was skipped.\n\n",
     ]
     for stage, stage_label in _STAGES.items():
         lines.append(f"## {stage_label}\n\n")
+        pairs[stage] = []
+        lines.append(
+            gen_header_and_alignment_rows(
+                [
+                    "JSON Schema A",
+                    "JSON Schema B",
+                    "Compared",
+                    "Only A accepts",
+                    "Only B accepts",
+                    "Skipped",
+                    "Errors",
+                    "Disagreements",
+                ]
+            )
+        )
         for left, right in (
             ("original_json", "direct"),
             ("original_json", "pydantic_json"),
             ("direct", "pydantic_json"),
         ):
-            differences = [
-                record
-                for record in cases
-                if {record["comparison"][stage][key]["status"] for key in (left, right)}
-                == {"accept", "reject"}
-            ]
+            differences = []
+            totals: Counter[str] = Counter()
+            for record in cases:
+                results = record["comparison"][stage]
+                decisions = results[left]["status"], results[right]["status"]
+                if "error" in decisions:
+                    totals["errors"] += 1
+                elif "skip" in decisions:
+                    totals["skipped"] += 1
+                else:
+                    totals["compared"] += 1
+                    if decisions[0] != decisions[1]:
+                        differences.append(record)
+                        totals["only_a" if decisions[0] == "accept" else "only_b"] += 1
+
+            keys = ("compared", "only_a", "only_b", "skipped", "errors")
+            pairs[stage].append(
+                {"a": left, "b": right, **{key: totals[key] for key in keys}}
+            )
+            detail = "0"
             if differences:
                 title = f"{_CANDIDATES[left]} vs. {_CANDIDATES[right]}"
                 link = _write_cases(
@@ -218,9 +250,17 @@ def write_dashboard(
                     differences,
                     stage,
                 )
-                lines.append(
-                    f"- [{title} · {len(differences)} disagreements]({link})\n"
+                detail = f"[{len(differences)}]({link})"
+            lines.append(
+                gen_row(
+                    (
+                        _CANDIDATES[left],
+                        _CANDIDATES[right],
+                        *(totals[key] for key in keys),
+                        detail,
+                    )
                 )
+            )
         lines.append("\n")
         for candidate, label in _CANDIDATES.items():
             lines.extend(
@@ -270,4 +310,8 @@ def write_dashboard(
             f"- **{_cell(key)}** · {_cell(value)}\n"
             for key, value in sorted(provenance.items())
         )
+    _write_json(
+        output / "summary.json",
+        {"provenance": provenance, "counts": counts, "json_schema_pairs": pairs},
+    )
     (output / "summary.md").write_text("".join(lines), encoding="utf-8")
